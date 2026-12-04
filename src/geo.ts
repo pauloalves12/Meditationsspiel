@@ -123,7 +123,11 @@ export function drehkoerper(umriss: [number, number][], teile = 18): THREE.Buffe
 }
 
 /** Weicher Lichtfleck für Glanz und Schein. */
+let scheinEinmal: THREE.Texture | null = null;
+
+/** Weicher, runder Schein. Es gibt ihn nur einmal, alle Landschaften und Figuren teilen ihn. */
 export function scheinTextur(): THREE.Texture {
+  if (scheinEinmal) return scheinEinmal;
   const c = document.createElement('canvas');
   c.width = c.height = 128;
   const g = c.getContext('2d')!;
@@ -136,5 +140,11 @@ export function scheinTextur(): THREE.Texture {
   g.fillRect(0, 0, 128, 128);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
-  return t;
+  return (scheinEinmal = t);
+}
+
+/** Dreht einen Winkel auf dem kürzesten Weg zu einem anderen, k = Anteil pro Schritt. */
+export function dreheZu(von: number, zu: number, k: number): number {
+  const d = Math.atan2(Math.sin(zu - von), Math.cos(zu - von));
+  return von + d * Math.min(1, k);
 }

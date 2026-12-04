@@ -4,8 +4,8 @@
 
 import * as THREE from 'three';
 
-export const ANZAHL_FLECKEN = 10; // 8 weckbare Dinge + 2 Orte der Stille
-export const ANZAHL_LICHTER = 8; // Funke, 6 Laternen, Bootslaterne
+export const ANZAHL_FLECKEN = 16; // weckbare Dinge und Orte der Stille einer Landschaft
+export const ANZAHL_LICHTER = 8; // Funke, sechs kleine Lichter der Landschaft, Bootslaterne
 
 /** Werte, die alle Materialien teilen. */
 export const u = {

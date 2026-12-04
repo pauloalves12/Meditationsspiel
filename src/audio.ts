@@ -1,15 +1,26 @@
 // Klangwelt, vollständig im Browser erzeugt: Wind, Grundton, Klangschichten, Gong.
+// Jede Landschaft legt ihre Schichten auf eine eigene Spur. Beim Wechsel verklingt diese Spur, und eine neue beginnt.
 
 const SCHICHT_TOENE = [293.66, 369.99, 440.0, 493.88, 587.33, 739.99, 880.0, 1174.66];
+/** Die Klanghölzer im Flüsterwald: fünf Töne ohne Halbtonschritte */
+const HOLZ_TOENE = [392.0, 440.0, 523.25, 587.33, 659.25];
+/** Welche Dinge zusätzlich zu ihrem Ton etwas Eigenes hören lassen */
+const WASSER = new Set(['bach', 'steg']);
+const VOEGEL = new Set(['hain', 'voegel']);
 
 export class Klang {
   private ctx: AudioContext | null = null;
   private master!: GainNode;
   private umgebung!: GainNode;
+  /** Die Spur der aktuellen Landschaft */
+  private lage!: GainNode;
   private schichten = new Map<string, GainNode>();
-  private wasser: GainNode | null = null;
+  private quellen: AudioScheduledSourceNode[] = [];
+  private wasser = false;
   private vogelTimer = 0;
   private voegel = false;
+  private holzTimer = 0;
+  private holz = false;
   an = true;
 
   start(an: boolean): void {
@@ -24,6 +35,8 @@ export class Klang {
     this.umgebung = ctx.createGain();
     this.umgebung.gain.value = 1;
     this.umgebung.connect(this.master);
+    this.lage = ctx.createGain();
+    this.lage.connect(this.umgebung);
 
     // Wind: gefiltertes Rauschen mit langsamer Bewegung
     const wind = this.rauschen();
@@ -52,6 +65,28 @@ export class Klang {
     }
   }
 
+  /** Beim Wechsel der Landschaft verklingen ihre Schichten. */
+  leere(): void {
+    this.schichten.clear();
+    this.wasser = this.voegel = this.holz = false;
+    if (!this.ctx) return;
+    const ctx = this.ctx, alt = this.lage, quellen = this.quellen;
+    alt.gain.setTargetAtTime(0, ctx.currentTime, 0.4);
+    setTimeout(() => {
+      for (const q of quellen) {
+        try {
+          q.stop();
+        } catch {
+          /* schon beendet */
+        }
+      }
+      alt.disconnect();
+    }, 3000);
+    this.quellen = [];
+    this.lage = ctx.createGain();
+    this.lage.connect(this.umgebung);
+  }
+
   private rauschen(): AudioBufferSourceNode {
     const ctx = this.ctx!;
     const puffer = ctx.createBuffer(1, ctx.sampleRate * 3, ctx.sampleRate);
@@ -68,7 +103,7 @@ export class Klang {
     return q;
   }
 
-  private lfo(frequenz: number, tiefe: number, ziel: AudioParam): void {
+  private lfo(frequenz: number, tiefe: number, ziel: AudioParam): OscillatorNode {
     const ctx = this.ctx!;
     const o = ctx.createOscillator();
     o.frequency.value = frequenz;
@@ -76,6 +111,22 @@ export class Klang {
     g.gain.value = tiefe;
     o.connect(g).connect(ziel);
     o.start();
+    return o;
+  }
+
+  /** Gefiltertes Rauschen auf der Spur der Landschaft, das langsam einblendet. */
+  private rauschSchicht(typ: BiquadFilterType, frequenz: number, q: number, laut: number, welle: number, sofort: boolean): void {
+    const ctx = this.ctx!;
+    const r = this.rauschen();
+    const f = ctx.createBiquadFilter();
+    f.type = typ;
+    f.frequency.value = frequenz;
+    f.Q.value = q;
+    const g = ctx.createGain();
+    g.gain.value = 0;
+    g.gain.setTargetAtTime(laut, ctx.currentTime, sofort ? 0.5 : 3);
+    r.connect(f).connect(g).connect(this.lage);
+    this.quellen.push(r, this.lfo(welle, laut * 0.45, g.gain));
   }
 
   setzeTon(an: boolean): void {
@@ -96,23 +147,52 @@ export class Klang {
     g.gain.value = 0;
     const ziel = 0.011 - index * 0.0007;
     g.gain.setTargetAtTime(ziel, ctx.currentTime, sofort ? 0.5 : 3);
-    o.connect(g).connect(this.umgebung);
+    o.connect(g).connect(this.lage);
     o.start();
-    this.lfo(0.04 + index * 0.013, ziel * 0.8, g.gain);
+    this.quellen.push(o, this.lfo(0.04 + index * 0.013, ziel * 0.8, g.gain));
     this.schichten.set(id, g);
-    if (id === 'bach' && !this.wasser) {
-      const r = this.rauschen();
-      const band = ctx.createBiquadFilter();
-      band.type = 'bandpass';
-      band.frequency.value = 1500;
-      band.Q.value = 0.6;
-      const wg = (this.wasser = ctx.createGain());
-      wg.gain.value = 0;
-      wg.gain.setTargetAtTime(0.035, ctx.currentTime, 3);
-      r.connect(band).connect(wg).connect(this.umgebung);
-      this.lfo(0.3, 0.012, wg.gain);
+    if (WASSER.has(id) && !this.wasser) {
+      this.wasser = true;
+      this.rauschSchicht('bandpass', 1500, 0.6, 0.035, 0.3, sofort);
     }
-    if (id === 'hain') this.voegel = true;
+    if (VOEGEL.has(id)) this.voegel = true;
+    // Laub rauscht hoch oben in den Kronen
+    if (id === 'kronen') this.rauschSchicht('bandpass', 2600, 0.45, 0.022, 0.11, sofort);
+    if (id === 'klang') this.holz = true;
+    // Der Mutterbaum trägt einen tiefen, warmen Grundton
+    if (id === 'mutter') {
+      for (const [f, laut] of [[73.42, 0.05], [110.0, 0.022], [146.83, 0.012]]) {
+        const m = ctx.createOscillator();
+        m.type = 'sine';
+        m.frequency.value = f;
+        const mg = ctx.createGain();
+        mg.gain.value = 0;
+        mg.gain.setTargetAtTime(laut, ctx.currentTime, sofort ? 0.5 : 4);
+        m.connect(mg).connect(this.lage);
+        m.start();
+        this.quellen.push(m, this.lfo(0.031 + f * 0.0002, laut * 0.5, mg.gain));
+      }
+    }
+  }
+
+  /** Ein weicher Holzton. stufe wählt den Ton aus der Fünftonreihe. */
+  holzton(stufe: number, laut = 1, verzoegerung = 0): void {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime + verzoegerung;
+    const f = HOLZ_TOENE[((stufe % 5) + 5) % 5] * (stufe >= 5 ? 2 : 1);
+    for (const [v, g, dauer] of [[1, 0.05, 1.1], [2.42, 0.018, 0.35], [4.1, 0.007, 0.15]]) {
+      const o = ctx.createOscillator();
+      o.type = 'sine';
+      o.frequency.value = f * v;
+      const gg = ctx.createGain();
+      gg.gain.setValueAtTime(0, t);
+      gg.gain.linearRampToValueAtTime(g * laut, t + 0.006);
+      gg.gain.exponentialRampToValueAtTime(0.0001, t + dauer);
+      o.connect(gg).connect(this.lage);
+      o.start(t);
+      o.stop(t + dauer + 0.05);
+    }
   }
 
   /** Während der Meditation tritt die Umgebung zurück. */
@@ -183,7 +263,21 @@ export class Klang {
   }
 
   takt(dt: number): void {
-    if (!this.ctx || !this.voegel) return;
+    if (!this.ctx) return;
+    if (this.holz) {
+      this.holzTimer -= dt;
+      if (this.holzTimer <= 0) {
+        // Ein paar Hölzer schlagen aneinander, dann ist wieder Ruhe
+        this.holzTimer = 4 + Math.random() * 7;
+        const n = 1 + Math.floor(Math.random() * 3);
+        let s = Math.floor(Math.random() * 5);
+        for (let i = 0; i < n; i++) {
+          this.holzton(s, 0.7 + Math.random() * 0.3, i * (0.35 + Math.random() * 0.4));
+          s += Math.random() < 0.5 ? 1 : -1;
+        }
+      }
+    }
+    if (!this.voegel) return;
     this.vogelTimer -= dt;
     if (this.vogelTimer > 0) return;
     this.vogelTimer = 4 + Math.random() * 9;
@@ -200,7 +294,7 @@ export class Klang {
       g.gain.setValueAtTime(0, t);
       g.gain.linearRampToValueAtTime(0.018, t + 0.02);
       g.gain.exponentialRampToValueAtTime(0.0001, t + 0.14);
-      o.connect(g).connect(this.umgebung);
+      o.connect(g).connect(this.lage);
       o.start(t);
       o.stop(t + 0.16);
       t += 0.17;

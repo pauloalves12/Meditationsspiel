@@ -1,6 +1,4 @@
-// Was eine Landschaft an Inhalt mitbringt. Das Nebeltal steht noch in `content.ts`
-// und wird beim Umbau auf mehrere Landschaften in diese Form gebracht
-// (siehe docs/uebergabe.md).
+// Was eine Landschaft an Inhalt mitbringt: Texte und Spielwerte. Wie sie aussieht, steht in src/welten/.
 
 import type { Weckbar, Uebung, Lektion, Gespraech } from '../content';
 
@@ -12,21 +10,29 @@ export interface Ort {
   braucht?: string;
 }
 
-export interface Farbwelt {
-  /** Nebel und Himmel im schlafenden Zustand. */
-  schlafNebel: string;
-  schlafHimmel: string;
-  /** Nebel, Himmel oben und am Horizont im erwachten Zustand. */
-  wachNebel: string;
-  wachHimmel: string;
-  wachHorizont: string;
-  /** Farbe des Sonnenlichts und der Schatten im erwachten Zustand. */
-  sonne: string;
-  schatten: string;
-  /** Leitfarben für Boden, Pflanzen und Lichter. */
-  boden: string;
-  laub: string;
-  akzent: string;
+export interface Saetze {
+  /** Startbildschirm: beim ersten Besuch, beim Wiederkommen, wenn alles erwacht ist */
+  start: string;
+  startWieder: string;
+  startFertig: string;
+  /** Erster Hinweis nach der Steuerung, zum Beispiel «Folge dem Weg zur Lichtsäule.» */
+  ersterWeg: string;
+  /** Wenn man die Lichtanzeige antippt */
+  licht: string;
+  /** Nach einer Meditation */
+  ergebnis: string;
+  /** Nach der ersten Meditation in diesem Gebiet */
+  ersteLicht: string;
+  /** Wenn man das Schlussding wecken will, bevor alles andere wach ist */
+  schlussSchlaeft: string;
+  /** Wenn alles andere wach ist und das letzte Gespräch noch fehlt */
+  allesWach: string;
+  /** Die Figur, wenn das letzte Gespräch noch warten muss, weil nicht alles wach ist */
+  nochNichtWach: string;
+  /** Die Figur nach dem letzten Gespräch, bevor das Schlussding geweckt ist */
+  bereit: string;
+  /** Hinweis, wenn man in diesem Gebiet ankommt */
+  ankunft: string;
 }
 
 export interface StufenInhalt {
@@ -54,11 +60,17 @@ export interface StufenInhalt {
   gespraeche: Gespraech[];
   fuellsaetze: string[];
   nachfrage: { frage: string; antworten: { text: string; erwiderung: string }[] };
+  saetze: Saetze;
   abschluss: {
     titel: string;
     text: (minuten: number) => string;
+    /** Wie sich die Wanderfigur verändert hat */
+    wandel: string;
+    /** Kleingedrucktes: wie es weitergeht */
+    fein: string;
+    /** Knopf unter der Abschlusskarte */
+    knopf: string;
     /** Was die Figur sagt, wenn man sie nach dem Abschluss wieder anspricht. */
     danach: string;
   };
-  farben: Farbwelt;
 }

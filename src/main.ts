@@ -1,17 +1,18 @@
-// Der stille Weg – Stufe 1: Das Nebeltal.
-// Ablauf des Spiels: Wandern, Meditieren, Licht ausgeben, Begegnung, Abschluss.
+// Der stille Weg
+// Ablauf des Spiels: Wandern, Meditieren, Licht ausgeben, Begegnung, Abschluss, Wechsel zwischen den Landschaften.
 
 import * as THREE from 'three';
-import { Welt, hoehe, WASSER_Y, STEG, BOOT_ORT, FRAU_ORT, EINSTIEG } from './world';
+import { Nebeltal, STEG, BOOT_ORT, EINSTIEG, WASSER_Y } from './welten/nebeltal';
+import { Fluesterwald } from './welten/fluesterwald';
 import { baueWanderfigur } from './figuren';
 import { Nachbild } from './nachbild';
-import { glatt, misch, klemme } from './geo';
+import { glatt, misch, klemme, dreheZu } from './geo';
 import { Klang } from './audio';
-import { laden, speichern, loeschen, type Spielstand } from './save';
-import {
-  WECKBAR, ORTE, DAUERN, UEBUNGEN, LEKTIONEN, GESPRAECHE, FUELLSAETZE, NACHFRAGE, RAENGE,
-  lichtFuer, type Weckbar, type Uebung,
-} from './content';
+import { laden, speichern, loeschen, neuesGebiet, type Spielstand, type Gebiet } from './save';
+import { DAUERN, lichtFuer, type Weckbar, type Uebung } from './content';
+import { STUFEN, RAENGE, stufeMit } from './stufen';
+import { FAEHRFRAU_IM_WALD } from './stufen/fluesterwald';
+import type { StufenInhalt } from './stufen/typen';
 
 const param = new URLSearchParams(location.search);
 const SCHNELL = param.has('schnell'); // schaltet den Testmodus über die Adresse ein
@@ -34,26 +35,41 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 const kamera = new THREE.PerspectiveCamera(50, 1, 0.3, 1600);
 
-const welt = new Welt(mobil);
 const klang = new Klang();
 let stand: Spielstand = laden();
-// Wer mitten in der Überfahrt aufgehört hat, ist drüben angekommen
-if (stand.geweckt.includes('faehre') && !stand.fertig) {
-  stand.fertig = true;
-  speichern(stand);
+const gebietVon = (s: StufenInhalt): Gebiet => (stand.gebiete[s.id] ??= neuesGebiet(s.orte.length));
+/** Eine Landschaft ist offen, wenn sie die erste ist oder die vorige abgeschlossen ist. */
+const offen = (s: StufenInhalt): boolean => s.nummer === 1 || !!stand.gebiete[STUFEN[s.nummer - 2].id]?.fertig;
+// Wer mitten in einer Überfahrt oder einem Aufstieg aufgehört hat, ist angekommen
+for (const s of STUFEN) {
+  const g = stand.gebiete[s.id];
+  if (g && g.geweckt.includes(s.schluss) && !g.fertig) g.fertig = true;
 }
+let inhalt: StufenInhalt = stufeMit(stand.stufe);
+if (!offen(inhalt)) inhalt = STUFEN[0];
+let gebiet: Gebiet = gebietVon(inhalt);
+stand.stufe = inhalt.id;
+speichern(stand);
+
+type Welt = Nebeltal | Fluesterwald;
+const baueWelt = (s: StufenInhalt): Welt => (s.id === 'fluesterwald' ? new Fluesterwald(mobil) : new Nebeltal(mobil));
+let welt: Welt = baueWelt(inhalt);
 
 const figur = baueWanderfigur(welt.schein);
 welt.scene.add(figur.gruppe);
-const spieler = { x: 0, z: 31, y: 0, ziel: null as null | { x: number; z: number }, dreh: Math.PI, schritt: 0, sitz: 0, geht: false };
+const spieler = { x: inhalt.start[0], z: inhalt.start[1], y: 0, ziel: null as null | { x: number; z: number }, dreh: Math.PI, schritt: 0, sitz: 0, geht: false };
 spieler.y = welt.bodenHoehe(spieler.x, spieler.z);
 
-type Zustand = 'start' | 'frei' | 'tafel' | 'meditation' | 'rueckkehr' | 'finale';
+type Zustand = 'start' | 'frei' | 'tafel' | 'meditation' | 'rueckkehr' | 'finale' | 'wechsel';
 let zustand: Zustand = 'start';
 
-// Wo man stehen muss, um etwas zu wecken
-const PUNKT: Record<string, [number, number]> = { baum: [-19.4, -22.2], faehre: [8.0, -37.8] };
-const punkt = (w: Weckbar): [number, number] => PUNKT[w.id] ?? [w.x, w.z];
+/** Wo man stehen muss, um etwas zu wecken */
+const punkt = (w: Weckbar): [number, number] => w.stehen ?? [w.x, w.z];
+/** «Die Fährfrau» wird zu «der Fährfrau», «Der Holzsammler» zu «dem Holzsammler» */
+const dativ = (name: string): string => name.replace(/^Die /, 'der ').replace(/^Der /, 'dem ').replace(/^Das /, 'dem ');
+/** Wie viele Landschaften abgeschlossen sind */
+const abgeschlossen = (): number => STUFEN.filter((s) => stand.gebiete[s.id]?.fertig).length;
+const rang = (): string => RAENGE[Math.min(RAENGE.length - 1, inhalt.nummer - 1 + (gebiet.fertig ? 1 : 0))];
 
 // ---------- Grafikstufen ----------
 // 2 = hoch, 1 = mittel, 0 = einfach. «Automatisch» beginnt hoch und nimmt zurück, wenn das Bild ruckelt.
@@ -149,13 +165,14 @@ function zeigeLicht(puls = false): void {
   }
 }
 
-/** Zeigt eine Tafel. Knöpfe mit data-a rufen die passende Handlung auf. */
-/** Läuft gerade ein Gespräch mit der Fährfrau? Dann rückt die Kamera nah an die beiden heran. */
+/** Läuft gerade ein Gespräch? Dann rückt die Kamera nah an die Wanderfigur und ihr Gegenüber heran. */
 let imGespraech = false;
+let partner: THREE.Object3D | null = null;
 
+/** Zeigt eine Tafel. Knöpfe mit data-a rufen die passende Handlung auf. unten = Gespräch mit partner. */
 function tafel(html: string, handlungen: Record<string, (el: HTMLElement) => void> = {}, unten = false): void {
   tafelEl.classList.toggle('unten', unten);
-  imGespraech = unten;
+  imGespraech = unten && partner !== null;
   zustand = 'tafel';
   spieler.ziel = null;
   tafelInhalt.innerHTML = html;
@@ -171,37 +188,41 @@ function tafel(html: string, handlungen: Record<string, (el: HTMLElement) => voi
 function schliesseTafel(): void {
   zeige(tafelEl, false);
   imGespraech = false;
+  partner = null;
   zustand = 'frei';
 }
 
 // ---------- Spielstand anwenden ----------
 
 const ortRadius = (n: number) => (n > 0 ? 7 + 2.2 * Math.min(n, 7) : 5);
-const globalWert = () => (stand.fertig ? 1 : stand.geweckt.length / WECKBAR.length);
-/** Der Funke wächst mit allem, was geweckt ist. */
-const funkeGroesse = () => (stand.fertig ? 2.5 : 1.25 + stand.geweckt.length * 0.1);
+const globalWert = () => (gebiet.fertig ? 1 : gebiet.geweckt.length / inhalt.weckbar.length);
+/** Der Funke wächst mit allem, was geweckt ist, und von Landschaft zu Landschaft. */
+const funkeGroesse = () =>
+  inhalt.nummer === 1 ? (gebiet.fertig ? 2.5 : 1.25 + gebiet.geweckt.length * 0.1) : gebiet.fertig ? 3.3 : 2.5 + gebiet.geweckt.length * 0.07;
+const schichtNr = (id: string) => inhalt.weckbar.findIndex((w) => w.id === id);
 
 function wendeAn(sofort: boolean): void {
-  for (const id of stand.geweckt) {
+  for (const id of gebiet.geweckt) {
     welt.setzeGeweckt(id, sofort);
-    klang.schicht(id, WECKBAR.findIndex((w) => w.id === id), true);
+    klang.schicht(id, schichtNr(id), true);
   }
-  stand.ort.forEach((n, i) => welt.setzeOrt(i, ortRadius(n), n > 0 ? 1 : 0, sofort));
+  gebiet.ort.forEach((n, i) => welt.setzeOrt(i, ortRadius(n), n > 0 ? 1 : 0, sofort));
   welt.setzeGlobal(globalWert(), sofort);
-  figur.setzeRang(stand.fertig);
+  if (welt instanceof Fluesterwald) welt.setzeSammler(gebiet.gespraech, gebiet.fertig);
+  figur.setzeRang(abgeschlossen() > 0);
   zeigeLicht();
 }
 
-for (const b of stand.blumen) welt.blumeDazu(b[0], b[1], b[2], false);
+for (const b of gebiet.blumen) welt.blumeDazu(b[0], b[1], b[2], false);
 wendeAn(true);
 
 // ---------- Start ----------
 
-const hatFortschritt = stand.sitzungen > 0 || stand.gespraech > 0;
+const hatFortschritt = stand.sitzungen > 0 || gebiet.gespraech > 0;
+$('startStufe').textContent = `Stufe ${inhalt.nummer} · ${inhalt.name}`;
+$('startText').textContent = inhalt.saetze.start;
 if (hatFortschritt) {
-  $('startText').textContent = stand.fertig
-    ? 'Das Nebeltal ist erwacht. Du kannst jederzeit hierher zurückkehren und dich setzen.'
-    : 'Willkommen zurück. Das Tal hat auf dich gewartet.';
+  $('startText').textContent = gebiet.fertig ? inhalt.saetze.startFertig : gebiet.sitzungen > 0 || gebiet.gespraech > 0 ? inhalt.saetze.startWieder : inhalt.saetze.start;
   $('beginnen').textContent = 'Weitergehen';
   zeige($('neu'), true);
 }
@@ -232,7 +253,7 @@ $('neu').addEventListener('click', () => {
 
 $('beginnen').addEventListener('click', () => {
   klang.start(stand.ton);
-  for (const id of stand.geweckt) klang.schicht(id, WECKBAR.findIndex((w) => w.id === id), true);
+  for (const id of gebiet.geweckt) klang.schicht(id, schichtNr(id), true);
   tonKnopf.classList.toggle('stumm', !stand.ton);
   zeige($('start'), false);
   zeige(kopf, true);
@@ -241,9 +262,9 @@ $('beginnen').addEventListener('click', () => {
   const heute = new Date().toDateString();
   if (!hatFortschritt) {
     hinweis(
-      mobil
-        ? 'Tippe auf den Boden, um zu gehen. Ziehe mit dem Finger, um dich umzusehen. Folge dem Weg zur Lichtsäule.'
-        : 'Klicke auf den Boden oder nutze die Pfeiltasten, um zu gehen. Ziehe mit der Maus, um dich umzusehen. Folge dem Weg zur Lichtsäule.',
+      (mobil
+        ? 'Tippe auf den Boden, um zu gehen. Ziehe mit dem Finger, um dich umzusehen. '
+        : 'Klicke auf den Boden oder nutze die Pfeiltasten, um zu gehen. Ziehe mit der Maus, um dich umzusehen. ') + inhalt.saetze.ersterWeg,
       12,
     );
   } else if (stand.letzterTag && stand.letzterTag !== heute) {
@@ -260,14 +281,30 @@ tonKnopf.addEventListener('click', () => {
 
 // ---------- Wegbuch ----------
 
+/** Kurzer Stand einer Landschaft für die Wegkarte */
+function stufenStand(s: StufenInhalt): string {
+  const g = stand.gebiete[s.id];
+  if (!g) return 'Noch nicht betreten';
+  if (g.fertig) return `Erwacht · ${g.lektionen.length} von ${s.lektionen.length} Lektionen`;
+  return `${g.geweckt.length} von ${s.weckbar.length} geweckt · ${g.lektionen.length} von ${s.lektionen.length} Lektionen`;
+}
+
 function zeigeWegbuch(): void {
-  const seiten = LEKTIONEN.map((l, i) =>
-    stand.lektionen.includes(i)
+  const seiten = inhalt.lektionen.map((l, i) =>
+    gebiet.lektionen.includes(i)
       ? `<div class="lektion"><b>${l.satz}</b><span>Für den Alltag: ${l.alltag}</span></div>`
       : `<div class="lektion offen">Noch nicht gefunden · ${l.quelle}</div>`,
   ).join('');
   const wahl = (w: 'auto' | Stufe, text: string) => `<button data-a="g${w}" class="${grafikWahl === w ? 'gewaehlt' : ''}">${text}</button>`;
   const h: Record<string, () => void> = { zu: schliesseTafel };
+  const offene = STUFEN.filter(offen);
+  const karte =
+    offene.length > 1
+      ? `<div class="lektion"><p class="klein">Wegkarte</p><div class="wahl spalte">${offene
+          .map((s) => `<button data-a="k${s.id}" class="${s.id === inhalt.id ? 'gewaehlt' : ''}">${s.name}<small>${s.id === inhalt.id ? 'Hier bist du · ' : ''}${stufenStand(s)}</small></button>`)
+          .join('')}</div></div>`
+      : '';
+  for (const s of offene) h[`k${s.id}`] = () => (s.id === inhalt.id ? undefined : wechsle(s));
   for (const w of ['auto', 2, 1, 0] as const) {
     h[`g${w}`] = () => {
       grafikWahl = w;
@@ -283,14 +320,15 @@ function zeigeWegbuch(): void {
     };
   }
   tafel(
-    `<p class="klein">Wegbuch · ${RAENGE[stand.fertig ? 1 : 0]}</p>
-     <h2>Das Nebeltal</h2>
+    `<p class="klein">Wegbuch · ${rang()}</p>
+     <h2>${inhalt.name}</h2>
      <div class="werte">
-       <div>${stand.sitzungen}<small>Meditationen</small></div>
-       <div>${Math.round(stand.minuten)}<small>Minuten Stille</small></div>
-       <div>${stand.geweckt.length}/${WECKBAR.length}<small>geweckt</small></div>
+       <div>${gebiet.sitzungen}<small>Meditationen</small></div>
+       <div>${Math.round(gebiet.minuten)}<small>Minuten Stille</small></div>
+       <div>${gebiet.geweckt.length}/${inhalt.weckbar.length}<small>geweckt</small></div>
      </div>
      ${seiten}
+     ${karte}
      <div class="lektion"><p class="klein">Grafik</p>
        <div class="wahl">${wahl('auto', 'Automatisch')}${wahl(2, 'Hoch')}${wahl(1, 'Mittel')}${wahl(0, 'Einfach')}</div>
      </div>
@@ -300,13 +338,13 @@ function zeigeWegbuch(): void {
 }
 $('wegbuchKnopf').addEventListener('click', () => zustand === 'frei' && zeigeWegbuch());
 lichtKnopf.addEventListener('click', () => {
-  if (zustand === 'frei') hinweis('Licht bekommst du für jede Minute in Stille. Gib es bei den schwebenden Lichtern aus, um das Tal zu wecken.', 7);
+  if (zustand === 'frei') hinweis(inhalt.saetze.licht, 7);
 });
 
 function neueLektion(i: number): string {
-  if (stand.lektionen.includes(i)) return '';
-  stand.lektionen.push(i);
-  const l = LEKTIONEN[i];
+  if (gebiet.lektionen.includes(i)) return '';
+  gebiet.lektionen.push(i);
+  const l = inhalt.lektionen[i];
   return `<div class="lektion"><p class="klein">Neue Seite im Wegbuch</p><b>${l.satz}</b><span>Für den Alltag: ${l.alltag}</span></div>`;
 }
 
@@ -314,20 +352,21 @@ function neueLektion(i: number): string {
 
 type Nah =
   | { typ: 'ort'; i: number }
-  | { typ: 'faehrfrau' }
+  | { typ: 'begegnung' }
+  | { typ: 'faehre' }
   | { typ: 'wecken'; w: Weckbar; grund: string | null };
 let nah: Nah | null = null;
 
-const andereWach = () => WECKBAR.filter((w) => w.id !== 'faehre').every((w) => stand.geweckt.includes(w.id));
+const andereWach = () => inhalt.weckbar.filter((w) => w.id !== inhalt.schluss).every((w) => gebiet.geweckt.includes(w.id));
 
 function sperrgrund(w: Weckbar): string | null {
-  if (w.id === 'faehre') {
-    if (!andereWach()) return 'Die Fähre schläft noch tief. Wecke zuerst alles andere im Tal.';
-    if (stand.gespraech < GESPRAECHE.length) return 'Die Fähre gehört der Fährfrau. Sprich zuerst mit ihr.';
+  if (w.id === inhalt.schluss) {
+    if (!andereWach()) return inhalt.saetze.schlussSchlaeft;
+    if (gebiet.gespraech < inhalt.gespraeche.length) return inhalt.sperrsatz;
   }
-  if (w.braucht && !stand.geweckt.includes(w.braucht)) {
-    const v = WECKBAR.find((x) => x.id === w.braucht)!;
-    return `${w.name} kann erst erwachen, wenn ${v.name.replace(/^D/, 'd')} wach ist.`;
+  if (w.braucht && !gebiet.geweckt.includes(w.braucht)) {
+    const v = inhalt.weckbar.find((x) => x.id === w.braucht)!;
+    return `${w.name} ${w.mehrzahl ? 'können' : 'kann'} erst erwachen, wenn ${v.name.replace(/^D/, 'd')} wach ${v.mehrzahl ? 'sind' : 'ist'}.`;
   }
   if (stand.licht < w.kosten) return `Dir fehlen noch ${w.kosten - stand.licht} Licht. Setz dich an einen Ort der Stille.`;
   return null;
@@ -342,11 +381,17 @@ function findeNah(): Nah | null {
       best = n;
     }
   };
-  ORTE.forEach((o, i) => pruefe(o.x, o.z, 2.8, { typ: 'ort', i }));
-  const f = welt.faehrfrau.gruppe.position;
-  pruefe(f.x, f.z, 3, { typ: 'faehrfrau' });
-  for (const w of WECKBAR) {
-    if (stand.geweckt.includes(w.id)) continue;
+  inhalt.orte.forEach((o, i) => {
+    if (!o.braucht || gebiet.geweckt.includes(o.braucht)) pruefe(o.x, o.z, 2.8, { typ: 'ort', i });
+  });
+  const f = welt.begegnung.position;
+  pruefe(f.x, f.z, 3, { typ: 'begegnung' });
+  if (welt instanceof Fluesterwald) {
+    const ff = welt.faehrfrau.gruppe.position;
+    pruefe(ff.x, ff.z, 3, { typ: 'faehre' });
+  }
+  for (const w of inhalt.weckbar) {
+    if (gebiet.geweckt.includes(w.id)) continue;
     const [x, z] = punkt(w);
     pruefe(x, z, 3.2, { typ: 'wecken', w, grund: sperrgrund(w) });
   }
@@ -357,8 +402,9 @@ function zeigeHandlung(): void {
   const n = (nah = findeNah());
   if (!n) return zeige(handlung, false);
   let text = '', matt = false;
-  if (n.typ === 'ort') text = `Hinsetzen · ${ORTE[n.i].name}`;
-  else if (n.typ === 'faehrfrau') text = 'Mit der Fährfrau sprechen';
+  if (n.typ === 'ort') text = `Hinsetzen · ${inhalt.orte[n.i].name}`;
+  else if (n.typ === 'begegnung') text = `Mit ${dativ(inhalt.begegnung)} sprechen`;
+  else if (n.typ === 'faehre') text = 'Mit der Fährfrau sprechen';
   else {
     text = `${n.w.akk} wecken · ${n.w.kosten} Licht`;
     matt = n.grund !== null;
@@ -371,45 +417,58 @@ function zeigeHandlung(): void {
 handlung.addEventListener('click', () => {
   if (zustand !== 'frei' || !nah) return;
   if (nah.typ === 'ort') waehleMeditation(nah.i);
-  else if (nah.typ === 'faehrfrau') sprich();
+  else if (nah.typ === 'begegnung') sprich();
+  else if (nah.typ === 'faehre') sprichFaehre();
   else if (nah.grund) hinweis(nah.grund, 6);
   else wecke(nah.w);
 });
 
 function wecke(w: Weckbar): void {
   stand.licht -= w.kosten;
-  stand.geweckt.push(w.id);
+  gebiet.geweckt.push(w.id);
   welt.setzeGeweckt(w.id);
   welt.setzeGlobal(globalWert());
-  klang.klingen(1 + stand.geweckt.length * 0.03);
-  klang.schicht(w.id, WECKBAR.indexOf(w));
+  klang.klingen(1 + gebiet.geweckt.length * 0.03);
+  klang.schicht(w.id, schichtNr(w.id));
   zeigeLicht(true);
   speichern(stand);
-  if (w.id === 'faehre') return starteFinale();
+  if (w.id === inhalt.schluss) return welt instanceof Nebeltal ? starteFinale() : starteAufstieg();
   hinweis(w.geweckt, 6);
-  if (andereWach() && stand.gespraech < GESPRAECHE.length) {
-    setTimeout(() => hinweis('Das ganze Tal ist wach. Die Fährfrau am Steg möchte mit dir sprechen.', 8), 6500);
+  if (andereWach() && gebiet.gespraech < inhalt.gespraeche.length) {
+    setTimeout(() => zustand === 'frei' && hinweis(inhalt.saetze.allesWach, 8), 6500);
   }
 }
 
 // ---------- Begegnung ----------
 
+/** Eine Frage mit zwei Antworten. Die erste führt los aus. */
+function frage(wer: string, satz: string, ja: string, nein: string, los: () => void): void {
+  tafel(
+    `<p class="sprecher">${wer}</p><p class="zitat">«${satz}»</p><div class="wahl spalte"><button data-a="ja">${ja}</button><button data-a="nein">${nein}</button></div>`,
+    { ja: los, nein: schliesseTafel },
+    true,
+  );
+}
+
 function sprich(): void {
-  const i = stand.gespraech;
-  const bereit = [true, stand.sitzungen >= 1, stand.sitzungen >= 3, andereWach()][i];
-  if (stand.fertig || i >= GESPRAECHE.length || !bereit) {
-    let satz = FUELLSAETZE[(stand.sitzungen + stand.geweckt.length) % FUELLSAETZE.length];
-    if (i === 3) satz = 'Das Tal ist noch nicht ganz wach. Wenn überall Licht ist, reden wir über die Überfahrt.';
-    if (i >= GESPRAECHE.length) satz = 'Ich bin bereit. Wecke die Fähre, sie liegt gleich dort am Steg. Dann fahren wir zusammen hinüber.';
-    if (stand.fertig) satz = 'Der Flüsterwald ist noch nicht so weit. Wenn er es ist, fahren wir wieder hinüber. Bis dahin: Setz dich, wann immer du magst.';
-    tafel(`<p class="sprecher">Die Fährfrau</p><p class="zitat">«${satz}»</p><div class="fuss"><span></span><button class="haupt" data-a="zu">Weiter</button></div>`, { zu: schliesseTafel }, true);
+  const i = gebiet.gespraech, n = inhalt.gespraeche.length, wer = inhalt.begegnung;
+  partner = welt.begegnung;
+  const bereit = [true, gebiet.sitzungen >= 1, gebiet.sitzungen >= 3, andereWach()][i];
+  // Die Fährfrau bringt einen nach dem Abschluss jederzeit wieder hinüber
+  if (gebiet.fertig && welt instanceof Nebeltal) return frage(wer, inhalt.abschluss.danach, 'Ja, fahren wir', 'Noch nicht', () => starteFinale(true));
+  if (gebiet.fertig || i >= n || !bereit) {
+    let satz = inhalt.fuellsaetze[(gebiet.sitzungen + gebiet.geweckt.length) % inhalt.fuellsaetze.length];
+    if (i === 3) satz = inhalt.saetze.nochNichtWach;
+    if (i >= n) satz = inhalt.saetze.bereit;
+    if (gebiet.fertig) satz = inhalt.abschluss.danach;
+    tafel(`<p class="sprecher">${wer}</p><p class="zitat">«${satz}»</p><div class="fuss"><span></span><button class="haupt" data-a="zu">Weiter</button></div>`, { zu: schliesseTafel }, true);
     return;
   }
-  const g = GESPRAECHE[i];
+  const g = inhalt.gespraeche[i];
   let zeile = 0;
   const zeigeZeile = () => {
     if (zeile < g.zeilen.length) {
-      tafel(`<p class="sprecher">Die Fährfrau</p><p class="zitat">«${g.zeilen[zeile]}»</p><div class="fuss"><span></span><button class="haupt" data-a="w">Weiter</button></div>`, {
+      tafel(`<p class="sprecher">${wer}</p><p class="zitat">«${g.zeilen[zeile]}»</p><div class="fuss"><span></span><button class="haupt" data-a="w">Weiter</button></div>`, {
         w: () => {
           zeile++;
           zeigeZeile();
@@ -423,12 +482,26 @@ function sprich(): void {
     }
   };
   const antworte = (erwiderung: string) => {
-    stand.gespraech = i + 1;
+    gebiet.gespraech = i + 1;
     const seite = g.lektion !== undefined ? neueLektion(g.lektion) : '';
     speichern(stand);
-    tafel(`<p class="sprecher">Die Fährfrau</p><p class="zitat">«${erwiderung}»</p>${seite}<div class="fuss"><span></span><button class="haupt" data-a="zu">Weiter</button></div>`, { zu: schliesseTafel }, true);
+    tafel(`<p class="sprecher">${wer}</p><p class="zitat">«${erwiderung}»</p>${seite}<div class="fuss"><span></span><button class="haupt" data-a="zu">Weiter</button></div>`, {
+      zu: () => {
+        schliesseTafel();
+        // Der Holzsammler trägt nach jedem Gespräch etwas weniger. Nach dem letzten geht er voraus zum Hang.
+        if (welt instanceof Fluesterwald) welt.setzeSammler(gebiet.gespraech, false, true);
+      },
+    }, true);
   };
   zeigeZeile();
+}
+
+/** Die Fährfrau im Flüsterwald bringt einen zurück ins Nebeltal. */
+function sprichFaehre(): void {
+  if (!(welt instanceof Fluesterwald)) return;
+  partner = welt.faehrfrau.gruppe;
+  const satz = FAEHRFRAU_IM_WALD.saetze[gebiet.geweckt.length * 2 >= inhalt.weckbar.length ? 1 : 0];
+  frage('Die Fährfrau', satz, FAEHRFRAU_IM_WALD.ja, FAEHRFRAU_IM_WALD.nein, () => wechsle(STUFEN[0]));
 }
 
 // ---------- Meditation ----------
@@ -454,7 +527,7 @@ let wahlMinuten = DAUERN[0], wahlZu = false;
 let wachSperre: any = null;
 
 function waehleMeditation(ort: number): void {
-  const uebung = UEBUNGEN[stand.sitzungen % UEBUNGEN.length];
+  const uebung = inhalt.uebungen[gebiet.sitzungen % inhalt.uebungen.length];
   const zeichne = () => {
     const dauern = DAUERN.map((d) => `<button data-a="d${d}" class="${d === wahlMinuten ? 'gewaehlt' : ''}">${d} Minuten</button>`).join('');
     const h: Record<string, () => void> = {
@@ -474,7 +547,7 @@ function waehleMeditation(ort: number): void {
       zeichne();
     }));
     tafel(
-      `<p class="klein">${ORTE[ort].name}</p>
+      `<p class="klein">${inhalt.orte[ort].name}</p>
        <h2>${uebung.titel}</h2>
        <p>${uebung.einleitung}</p>
        <div class="wahl">${dauern}</div>
@@ -495,14 +568,14 @@ function starteMeditation(ort: number, uebung: Uebung): void {
   zeige(handlung, false);
   zeige(hinweisEl, false);
   zustand = 'meditation';
-  spieler.x = ORTE[ort].x;
-  spieler.z = ORTE[ort].z;
+  spieler.x = inhalt.orte[ort].x;
+  spieler.z = inhalt.orte[ort].z;
   spieler.ziel = null;
   med = {
     ort, minuten: wahlMinuten, zu: wahlZu, start: jetztMs(), dauer: wahlMinuten * sekProMin(), uebung,
     zeile: -2, atem: 0, steigt: true, gedrueckt: false, letzteEingabe: -1e9, letzteBlume: 0, blumen: 0, fertig: false,
   };
-  if (stand.ort[ort] === 0) welt.setzeOrt(ort, 5, 1);
+  if (gebiet.ort[ort] === 0) welt.setzeOrt(ort, 5, 1);
   klang.gong();
   klang.ruhe(0.45);
   zeige(beenden, true);
@@ -561,14 +634,14 @@ function taktMeditation(dt: number, jetzt: number): void {
 }
 
 function lasseWachsen(m: Meditation): void {
-  const n = stand.blumen.length;
+  const n = gebiet.blumen.length, o = inhalt.orte[m.ort];
   for (let versuch = 0; versuch < 6; versuch++) {
     const w = (n + versuch) * 2.399963 + m.ort;
     const r = 1.5 + Math.sqrt((n % 90) + versuch) * 0.62;
-    const x = ORTE[m.ort].x + Math.cos(w) * r, z = ORTE[m.ort].z + Math.sin(w) * r;
-    if (hoehe(x, z) < WASSER_Y + 0.3) continue;
+    const x = o.x + Math.cos(w) * r, z = o.z + Math.sin(w) * r;
+    if (!welt.blumeMoeglich(x, z)) continue;
     const farbe = Math.floor(Math.random() * 6);
-    if (stand.blumen.length < 400) stand.blumen.push([Math.round(x * 100) / 100, Math.round(z * 100) / 100, farbe]);
+    if (gebiet.blumen.length < 400) gebiet.blumen.push([Math.round(x * 100) / 100, Math.round(z * 100) / 100, farbe]);
     welt.blumeDazu(x, z, farbe, true);
     m.blumen++;
     if (!m.zu) klang.hauch();
@@ -599,7 +672,7 @@ function beendeMeditation(voll: boolean): void {
 
   if (minuten < 0.5) {
     med = null;
-    welt.setzeOrt(m.ort, ortRadius(stand.ort[m.ort]), stand.ort[m.ort] > 0 ? 1 : 0);
+    welt.setzeOrt(m.ort, ortRadius(gebiet.ort[m.ort]), gebiet.ort[m.ort] > 0 ? 1 : 0);
     zustand = 'frei';
     zeige(kopf, true);
     hinweis('Du bist kurz gesessen. Auch das ist ein Anfang.', 5);
@@ -611,12 +684,14 @@ function beendeMeditation(voll: boolean): void {
   const licht = lichtFuer(minuten) + bonus;
   stand.licht += licht;
   stand.minuten += minuten;
+  gebiet.minuten += minuten;
   stand.letzterTag = heute;
   if (gezaehlt) {
     stand.sitzungen++;
-    stand.ort[m.ort]++;
+    gebiet.sitzungen++;
+    gebiet.ort[m.ort]++;
   }
-  welt.setzeOrt(m.ort, ortRadius(Math.max(1, stand.ort[m.ort])), 1);
+  welt.setzeOrt(m.ort, ortRadius(Math.max(1, gebiet.ort[m.ort])), 1);
   speichern(stand);
   rueckkehr = { t: 0, licht, bonus, minuten, gezaehlt };
   zustand = 'rueckkehr';
@@ -629,33 +704,35 @@ function zeigeErgebnis(): void {
   zeigeLicht(true);
   const min = r.minuten >= 1 ? `${Math.round(r.minuten)} ${Math.round(r.minuten) === 1 ? 'Minute' : 'Minuten'}` : 'Ein Moment';
   const bonus = r.bonus ? ` Drei Licht davon, weil du wiedergekommen bist.` : '';
-  const wahl = NACHFRAGE.antworten.map((a, k) => `<button data-a="a${k}">${a.text}</button>`).join('');
+  const nf = inhalt.nachfrage;
+  const wahl = nf.antworten.map((a, k) => `<button data-a="a${k}">${a.text}</button>`).join('');
   const h: Record<string, () => void> = {};
-  NACHFRAGE.antworten.forEach((a, k) => (h[`a${k}`] = () => {
+  nf.antworten.forEach((a, k) => (h[`a${k}`] = () => {
     let seite = '';
-    if (r.gezaehlt && stand.sitzungen >= 1) seite += neueLektion(0);
-    if (r.gezaehlt && stand.sitzungen >= 3) seite += neueLektion(2);
+    if (r.gezaehlt && gebiet.sitzungen >= 1) seite += neueLektion(0);
+    if (r.gezaehlt && gebiet.sitzungen >= 3) seite += neueLektion(2);
     speichern(stand);
-    const erste = stand.sitzungen === 1 && stand.geweckt.length === 0;
+    const erste = gebiet.sitzungen === 1 && gebiet.geweckt.length === 0;
     tafel(`<p class="zitat">${a.erwiderung}</p>${seite}<div class="fuss"><span></span><button class="haupt" data-a="zu">Weiter</button></div>`, {
       zu: () => {
         schliesseTafel();
-        if (erste) hinweis('Du trägst jetzt Licht. Geh zu einem schwebenden Licht im Tal und wecke, was dort schläft.', 10);
+        if (erste) hinweis(inhalt.saetze.ersteLicht, 10);
       },
     });
   }));
   tafel(
     `<p class="klein">${min} in Stille</p>
      <p class="gewinn"><span class="funke"></span>+${r.licht} Licht</p>
-     <p>Sieh dich um: Wo du gesessen bist, ist das Tal ein wenig wacher geworden.${bonus}</p>
-     <h2>${NACHFRAGE.frage}</h2>
+     <p>${inhalt.saetze.ergebnis}${bonus}</p>
+     <h2>${nf.frage}</h2>
      <div class="wahl spalte">${wahl}</div>`,
     h,
   );
 }
 
-// ---------- Abschluss: die Überfahrt ----------
+// ---------- Abschluss im Nebeltal: die Überfahrt ----------
 // Die Fährfrau und die Wanderfigur gehen über den Steg, steigen ein und fahren zusammen los.
+// Nach dem Abschluss bringt die Fährfrau einen auf dieselbe Weise hinüber, dann ohne Abschlusskarte.
 
 interface Finale {
   t: number;
@@ -664,6 +741,7 @@ interface Finale {
   hell: boolean;
   karte: boolean;
   gong: boolean;
+  nurFahrt: boolean;
 }
 let finale: Finale | null = null;
 let frauGeht = false, frauStakt = false;
@@ -682,7 +760,9 @@ function aufWeg(weg: number[][], t: number): { x: number; z: number; dreh: numbe
   return { x: weg[0][0], z: weg[0][1], dreh: 0 };
 }
 
-function starteFinale(): void {
+function starteFinale(nurFahrt = false): void {
+  if (!(welt instanceof Nebeltal)) return;
+  schliesseTafel();
   zustand = 'finale';
   spieler.ziel = null;
   const f = welt.faehrfrau.gruppe.position;
@@ -693,6 +773,7 @@ function starteFinale(): void {
     hell: false,
     karte: false,
     gong: false,
+    nurFahrt,
   };
   zeige(kopf, false);
   zeige(handlung, false);
@@ -701,9 +782,9 @@ function starteFinale(): void {
 }
 
 function taktFinale(dt: number): void {
-  const f = finale!;
+  const f = finale!, w = welt as Nebeltal;
   f.t += dt;
-  const t = f.t, boot = welt.boot, b = boot.gruppe.position, frau = welt.faehrfrau.gruppe;
+  const t = f.t, boot = w.boot, b = boot.gruppe.position, frau = w.faehrfrau.gruppe;
 
   // Die Fähre gleitet nach Norden über den See
   const e = glatt(0, 1, (t - 4.8) / 16);
@@ -713,7 +794,7 @@ function taktFinale(dt: number): void {
     f.gong = true;
     klang.gong(0.9);
     // Mit dem Ablegen zieht die Farbe in den Umhang
-    figur.setzeRang(true, true);
+    if (!f.nurFahrt) figur.setzeRang(true, true);
   }
 
   // Einsteigen: erst über den Steg gehen, dann mit einem kleinen Sprung ins Boot
@@ -722,7 +803,7 @@ function taktFinale(dt: number): void {
       const p = aufWeg(weg, glatt(0, 1, (t - los) / (an - los)));
       ding.x = p.x;
       ding.z = p.z;
-      ding.y = welt.bodenHoehe(p.x, p.z);
+      ding.y = w.bodenHoehe(p.x, p.z);
       return t > los ? p.dreh : NaN;
     }
     const s = glatt(0, 1, (t - an) / 0.85), von = weg[weg.length - 1];
@@ -740,56 +821,186 @@ function taktFinale(dt: number): void {
   spieler.geht = t > 0.5 && t < 4.1;
   if (spieler.geht) spieler.schritt += dt * 9;
 
-  // Am Ende wird das Bild hell, dann folgt die Abschlusskarte
+  // Am Ende wird das Bild hell. Beim ersten Mal folgt die Abschlusskarte, sonst gleich das andere Ufer.
   if (!f.hell && t > 16.2) {
     f.hell = true;
     hell.classList.add('an');
   }
+  if (f.nurFahrt) {
+    if (!f.karte && t > 19.4) {
+      f.karte = true;
+      beendeFinale();
+    }
+    return;
+  }
   if (!f.karte && t > 19.6) {
     f.karte = true;
-    stand.fertig = true;
+    gebiet.fertig = true;
     speichern(stand);
     figur.setzeRang(true);
-    tafel(
-      `<p class="klein">Stufe 1 abgeschlossen</p>
-       <h2>Ihr habt abgelegt</h2>
-       <p>Du hast das Nebeltal geweckt, ${Math.round(stand.minuten)} Minuten lang, Atemzug für Atemzug. Jetzt bringt dich die Fährfrau über den See, dem Flüsterwald entgegen.</p>
-       <p>Bisher warst du auf der Suche. Jetzt beginnst du zu lauschen: Dein Umhang trägt Farbe, und dein Licht ist gewachsen.</p>
-       <p class="fein">Der Flüsterwald folgt in der nächsten Etappe. Bis dahin bringt dich die Fähre zurück ins Nebeltal. Es bleibt offen: Du kannst dich jederzeit wieder hinsetzen.</p>
-       <div class="fuss"><span></span><button class="haupt" data-a="zu">Zurück ins Nebeltal</button></div>`,
-      { zu: beendeFinale },
-    );
+    zeigeAbschluss(beendeFinale);
   }
 }
 
-function dreheZu(von: number, zu: number, k: number): number {
-  const d = Math.atan2(Math.sin(zu - von), Math.cos(zu - von));
-  return von + d * Math.min(1, k);
+/** Abschlusskarte einer Landschaft */
+function zeigeAbschluss(weiter: () => void): void {
+  const a = inhalt.abschluss;
+  tafel(
+    `<p class="klein">Stufe ${inhalt.nummer} abgeschlossen</p>
+     <h2>${a.titel}</h2>
+     <p>${a.text(Math.round(gebiet.minuten))}</p>
+     <p>${a.wandel}</p>
+     <p class="fein">${a.fein}</p>
+     <div class="fuss"><span></span><button class="haupt" data-a="zu">${a.knopf}</button></div>`,
+    { zu: weiter },
+  );
 }
 
-/** Nach der Überfahrt liegt die Fähre wieder am Steg, und man steht im erwachten Tal. */
+/** Nach der Überfahrt legt die Fähre am anderen Ufer an, im Flüsterwald. */
 function beendeFinale(): void {
   finale = null;
   frauGeht = frauStakt = false;
-  welt.boot.gruppe.position.set(BOOT_ORT[0], WASSER_Y, BOOT_ORT[1]);
-  welt.boot.gruppe.rotation.set(0, 0, 0);
-  const frau = welt.faehrfrau.gruppe;
-  frau.position.set(FRAU_ORT[0], hoehe(FRAU_ORT[0], FRAU_ORT[1]), FRAU_ORT[1]);
-  frau.rotation.y = Math.PI * 0.82;
-  spieler.x = 8.0;
-  spieler.z = -35.2;
+  baueUm(STUFEN[1]);
+  ankommen();
+}
+
+// ---------- Abschluss im Flüsterwald: der Aufstieg ----------
+// Der Holzsammler setzt sein Bündel ab und legt die Äste als Stufen den Hang hinauf. Dann steigen beide hoch,
+// und oben sieht man zurück auf den Wald, den See und das Nebeltal.
+
+interface Aufstieg {
+  t: number;
+  weg: number[][];
+  gong: boolean;
+  karte: boolean;
+}
+let aufstieg: Aufstieg | null = null;
+/** Ab wann die Wanderfigur die Stufen hinaufgeht und wann sie oben ist */
+const HOCH_LOS = 8.6, HOCH_OBEN = 17.5;
+
+function starteAufstieg(): void {
+  if (!(welt instanceof Fluesterwald)) return;
+  zustand = 'finale';
+  spieler.ziel = null;
+  const fuss = welt.aufstiegWeg[0];
+  aufstieg = { t: 0, weg: [[spieler.x, spieler.z], [fuss[0] - 0.9, fuss[1] + 1.6]], gong: false, karte: false };
+  zeige(kopf, false);
+  zeige(handlung, false);
+  zeige(hinweisEl, false);
+  welt.setzeGlobal(1);
+  welt.starteAufstieg();
+}
+
+function taktAufstieg(dt: number): void {
+  const a = aufstieg!, w = welt as Fluesterwald;
+  a.t += dt;
+  const t = a.t;
+  w.taktAufstieg(t, klang);
+  let p: { x: number; z: number; dreh: number };
+  if (t < HOCH_LOS) {
+    // Zum Fuss des Hangs gehen und zuschauen, wie die Stufen entstehen
+    p = aufWeg(a.weg, glatt(0, 1, t / 2.6));
+    spieler.geht = t < 2.6 && Math.hypot(a.weg[0][0] - a.weg[1][0], a.weg[0][1] - a.weg[1][1]) > 0.3;
+    if (!spieler.geht) p.dreh = Math.PI;
+  } else {
+    const k = klemme((t - HOCH_LOS) / (HOCH_OBEN - HOCH_LOS), 0, 1);
+    p = aufWeg([a.weg[1], ...w.aufstiegWeg], k * (2 - k) * 0.5 + k * 0.5);
+    spieler.geht = k < 1;
+    // Oben dreht sich die Figur um und schaut zurück
+    if (!spieler.geht) p.dreh = 0;
+  }
+  spieler.x = p.x;
+  spieler.z = p.z;
+  spieler.y += (w.bodenHoehe(p.x, p.z) - spieler.y) * Math.min(1, dt * 12);
+  spieler.dreh = dreheZu(spieler.dreh, p.dreh, dt * (spieler.geht ? 7 : 2));
+  if (spieler.geht) spieler.schritt += dt * 9;
+
+  if (!a.gong && t > HOCH_OBEN + 1.2) {
+    a.gong = true;
+    klang.gong(0.9);
+  }
+  if (!a.karte && t > HOCH_OBEN + 4.2) {
+    a.karte = true;
+    gebiet.fertig = true;
+    speichern(stand);
+    zeigeAbschluss(beendeAufstieg);
+  }
+}
+
+/** Nach dem Aufstieg steht man wieder am Fuss der Stufen. Der Holzsammler wartet ohne Bündel an der Lichtung. */
+function beendeAufstieg(): void {
+  if (!(welt instanceof Fluesterwald)) return;
+  aufstieg = null;
+  const [x, z] = welt.aufstiegWeg[0];
+  spieler.x = x - 0.6;
+  spieler.z = z + 2.2;
   spieler.y = welt.bodenHoehe(spieler.x, spieler.z);
   spieler.dreh = 0;
-  spieler.sitz = 0;
   spieler.geht = false;
-  // Blick vom Steg zurück ins Tal
-  sicht.winkel = Math.PI * 0.86;
-  sicht.neigung = 0.4;
+  sicht.winkel = Math.PI * 0.95;
+  sicht.neigung = 0.42;
   springeKamera = true;
-  hell.classList.remove('an');
   schliesseTafel();
   zeige(kopf, true);
-  hinweis('Die Fähre hat dich zurückgebracht. Das Nebeltal ist erwacht und bleibt dein Ort der Stille.', 9);
+  wendeAn(false);
+  hinweis(inhalt.abschluss.danach, 9);
+}
+
+// ---------- Wechsel zwischen den Landschaften ----------
+
+/** Baut die Landschaft um: Die alte wird freigegeben, die neue entsteht an ihrer Stelle. */
+function baueUm(ziel: StufenInhalt): void {
+  welt.scene.remove(figur.gruppe);
+  welt.entsorge();
+  inhalt = ziel;
+  gebiet = gebietVon(ziel);
+  stand.stufe = ziel.id;
+  speichern(stand);
+  welt = baueWelt(ziel);
+  welt.scene.add(figur.gruppe);
+  nachbild?.szene(welt.scene);
+  welt.setzeQualitaet(stufe);
+  klang.leere();
+  for (const b of gebiet.blumen) welt.blumeDazu(b[0], b[1], b[2], false);
+  wendeAn(true);
+  const a = welt.ankunft;
+  spieler.x = a.x;
+  spieler.z = a.z;
+  spieler.y = welt.bodenHoehe(a.x, a.z);
+  spieler.dreh = a.dreh;
+  spieler.sitz = 0;
+  spieler.geht = false;
+  spieler.ziel = null;
+  sicht.winkel = a.blick;
+  sicht.neigung = 0.4;
+  sicht.abstand = 10.4;
+  springeKamera = true;
+  renderer.compile(welt.scene, kamera);
+}
+
+/** Kurz hell werden, die andere Landschaft aufbauen, dort ankommen. */
+function wechsle(ziel: StufenInhalt): void {
+  if (zustand === 'wechsel' || !offen(ziel)) return;
+  schliesseTafel();
+  zustand = 'wechsel';
+  spieler.ziel = null;
+  zeige(kopf, false);
+  zeige(handlung, false);
+  zeige(hinweisEl, false);
+  hell.classList.add('schnell', 'an');
+  setTimeout(() => {
+    baueUm(ziel);
+    ankommen();
+  }, 1500);
+}
+
+function ankommen(): void {
+  schliesseTafel();
+  hell.classList.remove('an');
+  setTimeout(() => hell.classList.remove('schnell'), 3300);
+  zeige(kopf, true);
+  messWarten = 4;
+  hinweis(inhalt.saetze.ankunft, 9);
 }
 
 // ---------- Eingabe ----------
@@ -905,7 +1116,7 @@ addEventListener('blur', () => tasten.clear());
 // ---------- Bewegung und Kamera ----------
 
 function taktSpieler(dt: number): void {
-  if (!finale) {
+  if (!finale && !aufstieg) {
     let vor = 0, seit = 0, dx = 0, dz = 0;
     if (zustand === 'frei') {
       if (tasten.has('ArrowUp') || tasten.has('KeyW')) vor += 1;
@@ -954,7 +1165,7 @@ function taktSpieler(dt: number): void {
   ring.opacity = spieler.ziel ? Math.max(0.35, ring.opacity - dt) : Math.max(0, ring.opacity - dt * 3);
 }
 
-const kamOrt = new THREE.Vector3(0, 10, 46), kamBlick = new THREE.Vector3(0, 2, 20);
+const kamOrt = welt.startBlick.ort.clone(), kamBlick = welt.startBlick.blick.clone();
 const zielOrt = new THREE.Vector3(), zielBlick = new THREE.Vector3();
 const fokus = new THREE.Vector3(spieler.x, spieler.y, spieler.z), hilf = new THREE.Vector3();
 let freiSeit = 0, springeKamera = false, sichtFrei = 1;
@@ -969,16 +1180,19 @@ function taktKamera(dt: number, zeit: number): void {
   else fokus.lerp(hilf, 1 - Math.exp(-dt * 7));
   const p = fokus;
   const sw = Math.sin(sicht.winkel), cw = Math.cos(sicht.winkel);
-  const frei = (zustand === 'frei' || zustand === 'tafel') && !finale && !imGespraech;
+  const frei = (zustand === 'frei' || zustand === 'tafel') && !finale && !aufstieg && !imGespraech;
   freiSeit = frei ? freiSeit + dt : 0;
-  let rate = 2.6;
+  let rate = 2.6, decke = true;
   if (zustand === 'start') {
-    zielOrt.set(Math.sin(zeit * 0.05) * 4, 9, 47);
-    zielBlick.set(0, 3, 10);
+    const sb = welt.startBlick;
+    zielOrt.copy(sb.ort).x += Math.sin(zeit * 0.05) * sb.schwenk;
+    zielBlick.copy(sb.blick);
     rate = 0.6;
+    decke = false;
   } else if (finale) {
     // Schräg von hinten, damit beide im Boot zu sehen sind. Zum Schluss bleibt die Kamera zurück.
-    const b = welt.boot.gruppe.position, weit = glatt(9.5, 17, finale.t);
+    const b = (welt as Nebeltal).boot.gruppe.position, weit = glatt(9.5, 17, finale.t);
+    decke = false;
     if (kamera.aspect < 0.8) {
       zielOrt.set(b.x - 6.2, 5.4 + weit * 3, b.z + 6.8 + weit * 5);
       zielBlick.set(b.x + 0.3, 1.0, b.z - 1.5);
@@ -987,9 +1201,33 @@ function taktKamera(dt: number, zeit: number): void {
       zielBlick.set(b.x + 1.5, 1.0, b.z - 5);
     }
     rate = 2.2;
-  } else if (imGespraech) {
-    // Über die Schulter der Wanderfigur auf die Fährfrau. Sie steht in der oberen Bildhälfte, über der Sprechkarte.
-    const f = welt.faehrfrau.gruppe.position;
+  } else if (aufstieg) {
+    // Erst von schräg unten auf den Hang, dann hinter den beiden die Stufen hinauf, oben der Blick zurück
+    const w = welt as Fluesterwald, t = aufstieg.t, [fx, fz] = w.aufstiegWeg[0], fy = w.hoehe(fx, fz);
+    const oben = glatt(HOCH_OBEN - 1.5, HOCH_OBEN + 2.5, t);
+    const hoch = kamera.aspect < 0.8 ? 1.25 : 1;
+    if (t < HOCH_LOS - 0.6) {
+      zielOrt.set(fx - 6.5 * hoch, fy + 3.6, fz + 9.5 * hoch);
+      zielBlick.set(fx + 0.8, fy + 3.2, fz - 6.5);
+      rate = 1.4;
+    } else {
+      zielOrt.set(p.x - 1.6, p.y + 3.4, p.z + 7.2 * hoch);
+      zielBlick.set(p.x + 0.3, p.y + 1.6, p.z - 4);
+      rate = 1.6;
+    }
+    if (oben > 0) {
+      // Von hinten über die Schultern der beiden hinunter auf Wald, See und Nebeltal
+      const [ox, oz] = w.aufstiegWeg[w.aufstiegWeg.length - 1], oy = w.bodenHoehe(ox, oz);
+      hilf.set(ox + 1.2, oy + 3.6, oz - 5.5 * hoch);
+      zielOrt.lerp(hilf, oben);
+      hilf.set(ox - 2, oy - 6, oz + 40);
+      zielBlick.lerp(hilf, oben);
+      rate = misch(rate, 0.7, oben);
+    }
+    decke = false;
+  } else if (imGespraech && partner) {
+    // Über die Schulter der Wanderfigur auf das Gegenüber. Es steht in der oberen Bildhälfte, über der Sprechkarte.
+    const f = partner.position;
     let dx = p.x - f.x, dz = p.z - f.z;
     const l = Math.hypot(dx, dz) || 1;
     dx /= l;
@@ -1023,8 +1261,10 @@ function taktKamera(dt: number, zeit: number): void {
   springeKamera = false;
   kamOrt.lerp(zielOrt, k);
   kamBlick.lerp(zielBlick, k);
-  const boden = Math.max(hoehe(kamOrt.x, kamOrt.z), WASSER_Y) + 1.0;
+  const boden = Math.max(welt.hoehe(kamOrt.x, kamOrt.z), welt.wasserY) + 1.0;
   if (kamOrt.y < boden) kamOrt.y = boden;
+  // Unter dem Blätterdach bleibt die Kamera unter den Kronen
+  if (decke) kamOrt.y = Math.min(kamOrt.y, Math.max(boden + 0.5, welt.kameraDecke(kamOrt.x, kamOrt.z)));
   kamera.position.copy(kamOrt);
   kamera.lookAt(kamBlick);
   // Nur zum Prüfen: feste Kamera aus dem Testzugang
@@ -1050,7 +1290,9 @@ function schritt(dt: number): void {
     if (rueckkehr.t > (testmodus() ? 4 : 7.5)) zeigeErgebnis();
   }
   if (finale) taktFinale(dt);
+  if (aufstieg) taktAufstieg(dt);
   taktSpieler(dt);
+  if (spieler.geht) welt.fussspur(spieler.x, spieler.z, spieler.dreh);
 
   // Atemring und Funke
   const ring = welt.atemRing, rm = ring.material as THREE.MeshBasicMaterial;
@@ -1067,17 +1309,19 @@ function schritt(dt: number): void {
   else figur.takt(dt, zeit, spieler.geht, spieler.schritt, spieler.sitz, funkeGroesse() * puls, finale ? 1 : 0, nah);
   welt.setzeFunke(figur.funkeOrt, 4.6 + funkeGroesse() * 1.3, 0.75 * puls);
 
-  // Die Fähre schaukelt leicht, und die Fährfrau schaut der Wanderfigur nach
-  if (!finale) {
-    const b = welt.boot.gruppe, f = welt.faehrfrau.gruppe;
-    b.position.y = WASSER_Y + Math.sin(zeit * 0.9) * 0.02;
-    b.rotation.z = Math.sin(zeit * 0.7) * 0.012;
-    const dx = spieler.x - f.position.x, dz = spieler.z - f.position.z;
-    if (Math.hypot(dx, dz) < 9) f.rotation.y = dreheZu(f.rotation.y, Math.atan2(dx, dz), dt * 2.5);
-    // Im Gespräch wendet sich die Wanderfigur ihr zu
-    if (imGespraech) spieler.dreh = dreheZu(spieler.dreh, Math.atan2(-dx, -dz), dt * 5);
+  // Die Figuren der Landschaft schauen der Wanderfigur nach. Im Gespräch wendet sich die Wanderfigur ihrem Gegenüber zu.
+  welt.taktFiguren(dt, zeit, spieler.x, spieler.z, !finale && !aufstieg, frauGeht, frauStakt);
+  if (imGespraech && partner) spieler.dreh = dreheZu(spieler.dreh, Math.atan2(partner.position.x - spieler.x, partner.position.z - spieler.z), dt * 5);
+
+  // Bei der Körperreise im Flüsterwald wandert ein Lichtband durch Baum und Figur, im Tempo der Anleitung
+  let band = -1;
+  if (zustand === 'meditation' && med && !med.zu && med.uebung.richtung) {
+    const anzahl = Math.min(med.uebung.zeilen.length, 3 + med.minuten);
+    const rel = (jetzt - med.start) / 1000 - med.dauer * 0.03;
+    band = klemme(rel / (((med.dauer * 0.92) / anzahl) * (anzahl - 0.6)), 0, 1);
+    if (med.uebung.richtung === 'auf') band = 1 - band;
   }
-  welt.faehrfrau.takt(dt, zeit, frauGeht, frauStakt);
+  welt.koerperLicht(band, figur.gruppe.position, dt);
 
   if (zustand === 'frei') {
     nahTimer -= dt;
@@ -1114,8 +1358,17 @@ document.addEventListener('visibilitychange', () => {
 if (SCHNELL) {
   (window as any).__spiel = {
     stand: () => stand,
+    gebiet: () => gebiet,
+    inhalt: () => inhalt,
     spieler,
-    welt,
+    get welt() {
+      return welt;
+    },
+    /** Wechselt sofort in eine andere Landschaft, ohne Überblendung */
+    wechsle: (id: string) => {
+      baueUm(stufeMit(id));
+      ankommen();
+    },
     sicht,
     kamera,
     zustand: () => zustand,

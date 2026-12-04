@@ -4,12 +4,12 @@ Stand vom 4. Dezember 2026. Dieses Dokument ist für alle gedacht, die am Spiel 
 
 ## Wo das Spiel steht
 
-- **Stufe 1, das Nebeltal, ist fertig und spielbar.** Zwei Orte der Stille, acht weckbare Dinge, die Fährfrau mit vier Gesprächen, Wegbuch mit vier Lektionen, gemeinsame Überfahrt als Abschluss.
-- **Stufe 2, der Flüsterwald, ist inhaltlich fertig, aber nicht gebaut.** Texte und Werte stehen in `src/stufen/fluesterwald.ts`, die Gestaltung in `docs/stufen.md`.
+- **Stufe 1, das Nebeltal, ist fertig und spielbar.** Zwei Orte der Stille, acht weckbare Dinge, die Fährfrau mit vier Gesprächen, Wegbuch mit vier Lektionen, gemeinsame Überfahrt als Abschluss. Die Überfahrt endet jetzt am Steg des Flüsterwalds.
+- **Stufe 2, der Flüsterwald, ist gebaut und spielbar** (Fassung 6). Drei Orte der Stille, zehn weckbare Dinge, der Holzsammler mit vier Gesprächen, Körperreise mit einem Lichtband, das durch den nächsten Baum und um die Figur läuft, Aufstieg über die Stufen aus seinem Holz als Abschluss. Die Fährfrau wartet am Anlegesteg und bringt einen zurück ins Nebeltal, die Wegkarte im Wegbuch führt in beide Richtungen.
 - **Die Stufen 3 bis 7 sind in `docs/stufen.md` festgelegt** (Gelände, Übungen, Besonderheit, weckbare Dinge, Figur mit vier Schritten, Lektionen, Farbwelt, Technik).
 - Der ganze Code liegt auf dem Zweig `claude/project-thread-n1axzn`. Das Repository war leer, darum gibt es keinen Hauptzweig und keinen Pull Request.
 
-Paulos Vorgaben: immer Deutsch in Schweizer Schreibweise, Qualität vor Geschwindigkeit, bei Grösserem erst Konzept und dann sein Go, eigenständige Gestaltung (kein bestehendes Spiel nachbauen), weltlich und poetisch. Er achtet stark auf das Aussehen und schickt Bildschirmfotos mit Mängeln. Jede weitere Stufe erst nach seiner Rückmeldung zur vorherigen bauen.
+Paulos Vorgaben: immer Deutsch in Schweizer Schreibweise, Qualität vor Geschwindigkeit, bei Grösserem erst Konzept und dann sein Go, eigenständige Gestaltung (kein bestehendes Spiel nachbauen), weltlich und poetisch. Er achtet stark auf das Aussehen und schickt Bildschirmfotos mit Mängeln. Fehler gezielt im bestehenden Code beheben, nicht neu schreiben. Neue Landschaften halten sich an die Gestaltung des Nebeltals und nehmen dessen Bausteine (Wasser, Gras, Himmel) mit. Jede weitere Stufe erst nach seiner Rückmeldung zur vorherigen bauen.
 
 ## Befehle
 
@@ -37,19 +37,21 @@ Alles wird im Code erzeugt, es gibt keine Bild-, Modell- oder Tondateien. Die Da
 - **Grafikstufen**: 0 ohne Schatten und Nachbearbeitung, 1 und 2 mit. Automatik schaltet bei Ruckeln zurück.
 - **Klang** (`src/audio.ts`): Jedes geweckte Ding schaltet eine Schicht dazu (`Klang.schicht`).
 
-## Umbau auf mehrere Landschaften
+## Mehrere Landschaften
 
-Im Moment kennt das Spiel genau eine Landschaft. `main.ts` greift direkt auf `content.ts` und auf `Welt` zu. Empfohlene Reihenfolge, jeder Schritt einzeln prüfbar:
+- **Inhalt:** `src/stufen/` hält pro Landschaft einen `StufenInhalt` (Form in `typen.ts`), `STUFEN` in `index.ts` die Reihenfolge. `main.ts` liest alles über `inhalt` und den Spielstand der Landschaft über `gebiet`.
+- **Spielstand** (`src/save.ts`): Schlüssel `der-stille-weg-v2`, gemeinsam `licht`, `minuten`, `sitzungen`, `stufe`, dazu `gebiete[id]` mit `geweckt`, `lektionen`, `gespraech`, `blumen`, `ort`, `fertig`, `sitzungen`, `minuten`. Ein alter Stand unter `v1` wird ins Nebeltal übernommen.
+- **Welten:** `src/grundwelt.ts` ist die gemeinsame Grundlage (Licht, Schatten, Himmel, Nebel, Wecken, Orte mit Lichtsäulen, Atemblumen, Schwaden, Zeiger, Kamerasicht). `src/bausteine.ts` hat, was beide Landschaften teilen: See und Bach (`seeFS`, `BACH_FS`), Boden mit Wegen (`bodenZusatz`), Gras, Felsen, Nadelbäume. `src/welten/nebeltal.ts` und `src/welten/fluesterwald.ts` erben von `Grundwelt` und bringen nur ihr Eigenes mit.
+- **Wechsel:** `wechsle(ziel)` in `main.ts` blendet weiss, ruft `baueUm` (alte Welt freigeben, neue bauen, Nachbearbeitung und Klang umhängen) und `ankommen` (Figur an `welt.ankunft`, Hinweis `saetze.ankunft`).
+- **Abschlüsse:** Im Nebeltal die Überfahrt (`starteFinale`), im Wald der Aufstieg (`starteAufstieg`, Zeitplan in `taktAufstieg` in beiden Dateien). Beide zeigen danach `zeigeAbschluss` mit dem Text aus `inhalt.abschluss`.
 
-1. **Inhalt in die neue Form bringen.** `content.ts` nach `src/stufen/nebeltal.ts` als `StufenInhalt` umziehen (Form in `src/stufen/typen.ts`). `main.ts` liest alles über eine Variable `stufe: StufenInhalt`. Die Sonderfälle mit der Kennung `'faehre'` werden zu `stufe.schluss`, «Die Fährfrau» zu `stufe.begegnung`. Verhalten bleibt gleich.
-2. **Spielstand erweitern** (`src/save.ts`). Neue Form: gemeinsam `licht`, `minuten`, `sitzungen`, `ton`, `test`, `letzterTag`, `stufe` (aktuelle Kennung), dazu pro Landschaft `geweckt`, `lektionen`, `gespraech`, `blumen`, `ort`, `fertig`. Neuer Schlüssel `der-stille-weg-v2`, beim Laden einen vorhandenen Stand unter `der-stille-weg-v1` ins Nebeltal übernehmen. Sitzungen pro Landschaft zählen, weil die Lektionen 0 und 2 daran hängen.
-3. **Gemeinsames aus `world.ts` herauslösen.** `world.ts` mischt heute Bausteine und Nebeltal. Trennen in gemeinsame Bausteine (Licht und Schatten, Himmel, Gelände aus einer Höhenfunktion, See und Bach, Gras und Blumen, Ferne mit Bergen und Gipfel, Luftteilchen, Zielring und Atemring) und in `src/stufen/nebeltal/welt.ts` mit dem, was nur das Nebeltal hat (Höhenfunktion, Steinkreis, alter Baum, Brücke, Steg, Laternen, Hain).
-4. **Schnittstelle der Landschaft.** `main.ts` braucht von der Welt genau das hier, daraus wird die Schnittstelle `Landschaft`: `scene`, `klickbar`, `bodenHoehe`, `begehbar`, `freieSicht`, `setzeGeweckt`, `setzeOrt`, `setzeGlobal`, `setzeFunke`, `setzeQualitaet`, `blumeDazu`, `zielRing`, `atemRing`, `schein`, `takt`, dazu die Figur der Begegnung und ein Abschluss. Der Abschluss (heute die Bootsfahrt, fest in `main.ts`) wird zu einem Ablauf, den die Landschaft selbst mitbringt: `abschluss.takt(dt)` liefert Kameraziel und meldet, wann er fertig ist.
-5. **Feste Grössen lösen.** `ANZAHL_FLECKEN` (10) und `ANZAHL_LICHTER` (8) in `material.ts` sind auf das Nebeltal zugeschnitten. Der Flüsterwald braucht 13 Flecken (10 Dinge, 3 Orte). Auf 16 und 12 erhöhen. Die Farben für Nebel, Himmel und Sonne werden aus `stufe.farben` gesetzt.
-6. **Landschaft wechseln.** Ein Renderer, beim Wechsel Weissblende (gibt es schon im Finale), alte Szene freigeben (`dispose` für Geometrien, Materialien und Schattenkarten), neue bauen. Wegkarte im Wegbuch zum Zurückkehren.
-7. **Dann Stufe 2 bauen:** Gelände und Hohlweg, Laubbäume mit Dach, Lichtbahnen, Moos und leuchtende Schritte, Farn, Pilze, Klanghölzer, Wurzelsteg, Mutterbaum, Holzsammler, wanderndes Licht bei der Körperreise, Abschluss mit den Stufen.
+### Eine weitere Landschaft bauen
 
-Die Schritte 1 bis 6 ändern am Nebeltal nichts Sichtbares. Nach jedem Schritt `werkzeug/pruefen/lauf.cjs` und `ende.cjs` laufen lassen.
+1. Texte und Werte als `StufenInhalt` in `src/stufen/<id>.ts`, in `STUFEN` eintragen.
+2. `src/welten/<id>.ts` mit einer Klasse, die von `Grundwelt` erbt: `hoehe`, `begehbar`, `plattform` für alles Begehbare (Stege, Stufen), `begegnung`, `taktFiguren`, `taktEigen`, `setzeGeweckt`. Als Vorlage dient der Flüsterwald.
+3. In `main.ts` den Bau in `baueUm` ergänzen und den Abschluss der Stufe anhängen (wie `starteAufstieg`).
+4. Klang in `src/audio.ts`: eine Schicht pro weckbarem Ding in `extras`.
+5. `werkzeug/pruefen/wald.cjs` und `waldlauf.cjs` als Vorlage für Bilder und einen ganzen Durchgang nehmen.
 
 ## Prüfen im Browser
 
@@ -65,6 +67,12 @@ Die Skripte in `werkzeug/pruefen/` steuern das Spiel mit Playwright und legen Bi
 | `figur.cjs` | `node figur.cjs name 2 w "0,0,0;1,0,0;0,1,0;0,1,1"` | Figur aus vier Richtungen (`w` Wanderfigur: Schritt, Sitz, Bank; `f` Fährfrau: geht, stakt), danach `kachel.py` |
 | `rede.cjs`, `sitz.cjs` | `node rede.cjs name 960 540 2 wach` | Nahansicht von Gespräch und Meditation |
 | `bau.cjs` | `node bau.cjs` | Die gebaute Einzeldatei startet ohne Fehler |
+| `wald.cjs` | `node wald.cjs name 960 540 2 alle 4 1 "start;x,z,winkel,neigung,abstand;…"` | Ansichten im Flüsterwald mit gewähltem Stand (geweckt `alle`, `-` oder Liste, Gespräche, fertig) |
+| `waldlauf.cjs` | `node waldlauf.cjs name 960 540 1` | Ganzer Durchgang im Wald: Gespräche, Meditation, Wecken, Aufstieg, Fähre zurück, Neuladen (dauert rund zehn Minuten, im Hintergrund starten) |
+| `waldszenen.cjs` | `node waldszenen.cjs name 960 540 1` | Körperreise zwischen den Wurzeln und auf der Lichtung, dann der Aufstieg als Bildfolge |
+| `sonde.cjs` | `node sonde.cjs 960 540 "x,z,winkel,neigung,abstand" "px,py;…"` | Welcher Körper an einem Bildpunkt zu sehen ist |
+| `versteck.cjs` | `node versteck.cjs "x,z,winkel,neigung,abstand"` | Bilder ohne Sprites, Punkte oder durchsichtige Körper, um Fremdkörper zu finden |
+| `raster.py` | `python3 raster.py ziel.png 2 a.png b.png …` | Mehrere Bilder zu einem Raster zusammenfügen |
 
 Das dritte Argument nach der Grösse ist die Grafikstufe, `-` steht für einen leeren Spielstand, `wach.json` ist ein vollständig geweckter. Handyformat: 390 mal 780.
 
@@ -78,9 +86,13 @@ Das dritte Argument nach der Grösse ist die Grafikstufe, `-` steht für einen l
 - **Der Funke überstrahlt Gesichter:** Sein Schein wird bei naher Kamera abgeschwächt. Bei neuen Nahansichten daran denken.
 - **Bildrate:** Auf echten Geräten nie gemessen, im Test läuft nur Software-Rendering. Vor einer aufwendigen Landschaft (Laubdach, echte Spiegelung) Paulo nach seinem Eindruck auf Handy und Computer fragen.
 - **Hochformat:** Jede Kameraeinstellung auch in 390 mal 780 ansehen, Figuren verdecken sich dort schneller.
+- **Quellcode während eines Testlaufs ändern:** Der Entwicklungsserver lädt die Seite dann neu und der Lauf bricht mitten drin ab. Erst den Lauf beenden lassen.
+- **Stämme vor der Kamera:** Im Wald hält der Blick `kameraRand` Abstand von Stämmen, und was näher als drei Meter an der Kamera ist, löst sich in ein feines Raster auf (`NAH_AUS`). Neue grosse Körper mit diesem Zusatz bauen.
+- **Bach und Hohlweg an den Rändern:** Was an den seitlichen Hügeln hinaufläuft, sieht von weitem wie ein Fremdkörper aus. Der Bach beginnt darum zwischen Steinen und läuft im Osten aus, der Hohlweg wird draussen flach.
+- **Schwaden im erwachten Gebiet:** `schwadenRest` bestimmt, wie viel Nebel bleibt, wenn alles geweckt ist (Nebeltal 0.3, Wald 0).
 
 ## Offen
 
-- Paulos Rückmeldung zur Fassung mit den neuen Figuren.
+- Paulos Rückmeldung zum Flüsterwald (Fassung 6), danach Stufe 3, der Spiegelsee.
 - Belohnung für Regelmässigkeit (wärmerer Himmel an Folgetagen) ist im Konzept zugesagt und nicht gebaut.
-- Die Augen der Fährfrau waren in zwei Testbildern des Gesprächs geschlossen, vermutlich ein Blinzeln im Moment der Aufnahme. Beim nächsten Durchgang kurz gegenprüfen.
+- Bildrate des Waldes auf echten Geräten unbekannt (270 Bäume, 26 000 Grasbüschel am Computer, weniger auf dem Handy). Paulo nach seinem Eindruck fragen.

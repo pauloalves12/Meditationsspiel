@@ -1,4 +1,4 @@
-// Die Wanderfigur, die Fährfrau und die Fähre.
+// Die Wanderfigur, die Fährfrau, die Fähre und der Holzsammler.
 // Die Figuren haben ein Gesicht, Arme und Beine. Hände und Füsse bekommen ein Ziel, Ellbogen und Knie
 // finden ihren Platz selbst. So lassen sich Stehen, Gehen und Sitzen weich ineinander überführen.
 // Beide Figuren tragen immer Farbe, auch wenn das Tal um sie herum noch schläft.
@@ -683,4 +683,178 @@ export function baueBoot(schein: THREE.Texture): Boot {
     platzVorn: new THREE.Vector3(0, BODEN, -0.85),
     platzHinten: new THREE.Vector3(0, BODEN, 1.5),
   };
+}
+
+// ---------- Der Holzsammler ----------
+// Ein kräftiger, älterer Mann mit grauem Bart und moosgrüner Mütze. Auf dem Rücken trägt er ein Bündel Äste,
+// das höher ist als er selbst. Mit jedem Gespräch wird das Bündel kleiner, und er richtet sich ein Stück auf.
+
+export interface Sammler {
+  gruppe: THREE.Group;
+  /** Grösse des Bündels auf dem Rücken: 1 = voll, 0 = abgesetzt */
+  buendel: number;
+  /** Haltung: 0 = tief gebeugt, 1 = aufrecht */
+  aufrecht: number;
+  /** Übernimmt Bündel und Haltung sofort, ohne Übergang */
+  springe(): void;
+  takt(dt: number, zeit: number, geht: boolean, schritt: number): void;
+}
+
+export function baueHolzsammler(): Sammler {
+  const gruppe = new THREE.Group();
+  const leib = new THREE.Group();
+  const rumpf = new THREE.Group();
+  gruppe.add(leib);
+  leib.add(rumpf);
+
+  const bunt = wachMaterial({ vertexColors: true, immer: 1 });
+  const buntBeide = wachMaterial({ vertexColors: true, immer: 1, side: THREE.DoubleSide });
+  const HAUT_S = '#e0b48e', BART = '#cfcac2', JACKE = '#7a5a3c', JACKE_HELL = '#94704c', HOSE = '#4d4a3c';
+
+  // --- Jacke, Gürtel aus Strick (Masse vom Becken aus) ---
+  const jacke = new THREE.Mesh(
+    verbinde([
+      verlauf(falten(drehkoerper([[0.31, 0], [0.318, 0.04], [0.3, 0.2], [0.275, 0.3]], 26), 0.2, 0.05, 6).translate(0, -0.16, 0), '#5e452f', JACKE),
+      verlauf(drehkoerper([[0.282, 0.1], [0.3, 0.25], [0.285, 0.4], [0.215, 0.52], [0.12, 0.585], [0, 0.6]], 24), JACKE, JACKE_HELL),
+      // Kragen aus grobem Stoff
+      verlauf(new THREE.TorusGeometry(0.135, 0.052, 8, 22).rotateX(Math.PI / 2).translate(0, 0.575, 0), '#8a6a49', '#a9875f'),
+      // Gürtel aus Strick, mit Knoten
+      faerbe(new THREE.TorusGeometry(0.29, 0.024, 6, 28).rotateX(Math.PI / 2).translate(0, 0.1, 0), '#b39a6a'),
+      faerbe(new THREE.SphereGeometry(0.045, 8, 6).translate(0.1, 0.09, 0.275), '#bda372'),
+      faerbe(new THREE.CylinderGeometry(0.014, 0.014, 0.18, 5).translate(0.12, 0.0, 0.282), '#b39a6a'),
+      // Flicken auf der Brust
+      faerbe(new THREE.BoxGeometry(0.09, 0.1, 0.02).translate(-0.12, 0.32, 0.272), '#6d7a4a'),
+    ]),
+    buntBeide,
+  );
+  rumpf.add(jacke);
+
+  // --- Kopf mit Bart, Brauen und Strickmütze ---
+  const R = 0.19;
+  const kopfG = new THREE.Group();
+  kopfG.position.y = 0.76;
+  rumpf.add(kopfG);
+  const { kopf, augen } = baueKopf(R, bunt, { haut: HAUT_S, auge: 0.15, weit: 0.36, hoch: 0.03, wange: '#e39b84' });
+  const bart = verbinde([
+    kugel(R * 0.82, BART, 1.12, 0.92, 0.7).translate(0, -R * 0.62, R * 0.5),
+    kugel(R * 0.5, BART, 1, 1.25, 0.7).translate(0, -R * 1.05, R * 0.55),
+    // Schnurrbart
+    kugel(R * 0.2, '#dcd8d0', 1.6, 0.55, 0.7).translate(-R * 0.2, -R * 0.28, R * 0.9),
+    kugel(R * 0.2, '#dcd8d0', 1.6, 0.55, 0.7).translate(R * 0.2, -R * 0.28, R * 0.9),
+  ]);
+  kopfG.add(
+    new THREE.Mesh(
+      verbinde([
+        kopf,
+        bart,
+        // graues Haar an den Seiten, unter der Mütze
+        faerbe(schale(R * 1.05, 1.15, 0.62).translate(0, -0.01, -0.015), '#b8b2a8'),
+        // buschige Brauen
+        aufKopf(kugel(0.032, '#d8d3ca', 1.5, 0.55, 0.6), R * 0.97, -0.36, 0.3),
+        aufKopf(kugel(0.032, '#d8d3ca', 1.5, 0.55, 0.6), R * 0.97, 0.36, 0.3),
+        // Mütze: gestrickt, mit breitem Umschlag und kleinem Zipfel
+        verlauf(new THREE.SphereGeometry(R * 1.1, 20, 10, 0, Math.PI * 2, 0, Math.PI * 0.5).scale(1, 1.08, 1).translate(0, R * 0.22, -0.01), '#4f6b33', '#678a43'),
+        faerbe(new THREE.TorusGeometry(R * 1.06, 0.032, 8, 26).rotateX(Math.PI / 2).translate(0, R * 0.28, -0.01), '#5c7a3c'),
+        kugel(0.045, '#7a9a4f').translate(0, R * 1.42, -0.03),
+      ]),
+      bunt,
+    ),
+    ...augen,
+  );
+
+  // --- Das Bündel: Äste, zweimal mit Strick gebunden, auf einem Tragegestell ---
+  const buendelG = new THREE.Group();
+  buendelG.position.set(0, 0.08, -0.32);
+  rumpf.add(buendelG);
+  const aeste: THREE.BufferGeometry[] = [];
+  const zz = (i: number, k: number) => {
+    const x = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453;
+    return x - Math.floor(x);
+  };
+  for (let i = 0; i < 26; i++) {
+    const w = zz(i, 1) * Math.PI * 2, d = Math.sqrt(zz(i, 2)) * 0.2;
+    const lang = 1.5 + zz(i, 3) * 0.75, dick = 0.022 + zz(i, 4) * 0.02;
+    const ast = new THREE.CylinderGeometry(dick * 0.7, dick, lang, 5).translate(0, lang / 2 - 0.15, 0);
+    // Die Äste fächern nach oben leicht auf
+    ast.rotateZ((Math.cos(w) * d) * 0.55).rotateX(-(Math.sin(w) * d) * 0.4 - 0.08);
+    ast.translate(Math.cos(w) * d, 0, Math.sin(w) * d * 0.7);
+    const hell = zz(i, 5);
+    aeste.push(verlauf(ast, new THREE.Color('#5a4433').multiplyScalar(0.8 + hell * 0.4), new THREE.Color('#9a7c5a').multiplyScalar(0.85 + hell * 0.3)));
+  }
+  for (const y of [0.18, 0.95]) aeste.push(faerbe(new THREE.TorusGeometry(0.23, 0.026, 6, 20).rotateX(Math.PI / 2).scale(1, 1, 0.75).translate(0, y, 0), '#c2a874'));
+  // Tragriemen über die Schultern
+  for (const sx of [-0.13, 0.13]) aeste.push(faerbe(new THREE.TorusGeometry(0.2, 0.02, 5, 14, Math.PI).rotateY(Math.PI / 2).translate(sx, 0.42, 0.16), '#6b4a32'));
+  const buendelMesh = new THREE.Mesh(verbinde(aeste), bunt);
+  buendelG.add(buendelMesh);
+
+  // --- Arme, Hände, Beine, Stiefel ---
+  const A1 = 0.27, A2 = 0.26, B1 = 0.43, B2 = 0.42;
+  const arme = [0, 1].map(() => new Glied(rumpf, A1, A2, abschnitt(0.078, 0.07, A1, JACKE_HELL, JACKE), abschnitt(0.068, 0.072, A2, JACKE, '#8a6847'), bunt));
+  const haende = [0, 1].map(() => new THREE.Mesh(kugel(0.058, HAUT_S, 0.95, 1.1, 0.85), bunt));
+  rumpf.add(...haende);
+  const beine = [0, 1].map(() => new Glied(leib, B1, B2, abschnitt(0.1, 0.082, B1, HOSE, '#454234'), abschnitt(0.08, 0.07, B2, '#454234', '#3c392d'), bunt));
+  const stiefelGeo = verbinde([
+    verlauf(new THREE.SphereGeometry(1, 14, 10).scale(0.09, 0.07, 0.15).translate(0, -0.035, 0.045), '#3a2a1f', '#5a4130'),
+    faerbe(new THREE.CylinderGeometry(0.08, 0.076, 0.1, 12), '#5a4130'),
+  ]);
+  const stiefel = [0, 1].map(() => new THREE.Mesh(stiefelGeo, bunt));
+  leib.add(...stiefel);
+
+  schatten(leib);
+
+  const wurzel = new THREE.Vector3(), ziel = new THREE.Vector3(), pol = new THREE.Vector3();
+  let gang = 0, lid = 0, gross = 1, gerade = 0;
+
+  const sammler: Sammler = {
+    gruppe,
+    buendel: 1,
+    aufrecht: 0,
+    springe() {
+      gross = sammler.buendel;
+      gerade = sammler.aufrecht;
+    },
+    takt(dt, zeit, geht, schritt) {
+      gang += ((geht ? 1 : 0) - gang) * Math.min(1, dt * 6);
+      gross += (sammler.buendel - gross) * Math.min(1, dt * 1.5);
+      gerade += (sammler.aufrecht - gerade) * Math.min(1, dt * 1.2);
+      const ph = schritt * 1.25;
+      const beuge = misch(0.5, 0.06, gerade);
+      const P = misch(0.8, 0.9, gerade) + Math.cos(ph * 2) * 0.02 * gang;
+      rumpf.position.set(0, P, -0.05 * (1 - gerade));
+      rumpf.rotation.set(beuge + 0.05 * gang, Math.sin(ph) * 0.07 * gang, Math.sin(zeit * 0.6) * 0.015);
+      const atem = Math.sin(zeit * 1.2) * 0.008;
+      jacke.scale.set(1 + atem, 1, 1 + atem);
+      const s = Math.max(0.001, glatt(0, 1, gross));
+      buendelG.scale.set(misch(0.6, 1, s), s, misch(0.6, 1, s));
+      buendelG.visible = gross > 0.02;
+
+      for (let i = 0; i < 2; i++) {
+        const sx = i ? 1 : -1, p = ph + i * Math.PI;
+        const heb = Math.max(0, Math.sin(p)) * gang;
+        // Die Knie bleiben beim Gebeugten leicht angewinkelt
+        wurzel.set(sx * 0.12, P - 0.04, rumpf.position.z);
+        ziel.set(sx * 0.13, 0.1 + heb * 0.12, 0.04 - Math.cos(p) * 0.22 * gang);
+        pol.set(sx * 0.1, 0.1, 1);
+        beine[i].setze(wurzel, ziel, pol);
+        beine[i].ende(stiefel[i].position);
+        stiefel[i].rotation.set(heb * 0.5, sx * 0.08, 0);
+
+        // Arme: Mit Bündel greifen die Hände die Riemen vor der Brust, ohne Bündel hängen sie locker
+        wurzel.set(sx * 0.27, 0.47, 0);
+        const riemen = new THREE.Vector3(sx * 0.15, 0.38, 0.2);
+        ziel.set(sx * 0.33, -0.05 + 0.04 * gang, 0.06 + Math.cos(p) * 0.16 * gang);
+        ziel.lerp(riemen, glatt(0.05, 0.4, gross));
+        pol.set(sx * 0.5, -0.4, -1);
+        arme[i].setze(wurzel, ziel, pol);
+        arme[i].ende(haende[i].position, 0.05);
+      }
+
+      // Der Kopf hebt sich gegen die Beugung, damit er nach vorn schaut
+      kopfG.rotation.set(-beuge * 0.75 + 0.05, Math.sin(zeit * 0.29) * 0.18 * (1 - gang), Math.sin(zeit * 0.21) * 0.03);
+      const blinzeln = (zeit * 0.21 + 0.15) % 1 < 0.03;
+      lid += ((blinzeln ? 1 : 0) - lid) * Math.min(1, dt * 30);
+      for (const a of augen) a.scale.y = misch(1, 0.09, lid);
+    },
+  };
+  return sammler;
 }

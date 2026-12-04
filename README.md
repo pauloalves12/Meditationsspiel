@@ -2,7 +2,7 @@
 
 Ein Meditationsspiel im Browser. Man wandert durch ein graues, nebliges Tal, setzt sich an Orte der Stille und meditiert dort wirklich. Jede Minute bringt Licht, und mit dem Licht weckt man das Tal: eine Quelle, einen Bach, Laternen, einen alten Baum.
 
-Dies ist **Stufe 1: Das Nebeltal**, die erste von sieben geplanten Landschaften.
+Gebaut sind **Stufe 1: Das Nebeltal** (Atem) und **Stufe 2: Der Flüsterwald** (Körper), die ersten zwei von sieben geplanten Landschaften.
 
 ## Was enthalten ist
 
@@ -13,7 +13,9 @@ Dies ist **Stufe 1: Das Nebeltal**, die erste von sieben geplanten Landschaften.
 - Die Fährfrau mit vier Gesprächen, die sich über die Besuche entwickeln
 - Wanderfigur und Fährfrau mit Gesicht, Armen und Beinen: Sie gehen, sitzen und staken
 - Das Wegbuch mit vier Lektionen und je einer Übung für den Alltag
-- Der Abschluss: Man steigt zur Fährfrau ins Boot und fährt mit ihr über den See, dem Flüsterwald entgegen. Danach bringt die Fähre einen zurück ins erwachte Tal.
+- Der Abschluss: Man steigt zur Fährfrau ins Boot und fährt mit ihr über den See in den Flüsterwald.
+- Im Flüsterwald: drei Orte der Stille mit drei Körperübungen (Körperreise von Kopf bis Fuss, Vom Boden getragen, Der leisen Stelle zuhören), zehn Dinge zum Wecken (Blätterdach, Vögel, Moos, Lichtbahnen, Farne, Klanghölzer, Leuchtpilze, Wurzelsteg, Mutterbaum, Weg zum Spiegelsee), ein Lichtband, das während der Körperreise durch den nächsten Baum läuft, und der Holzsammler, der mit jedem Gespräch weniger trägt. Zum Abschluss legt er aus seinem Holz die Stufen den Hang hinauf.
+- Die Fährfrau wartet im Wald am Steg und bringt einen zurück ins Nebeltal, die Wegkarte im Wegbuch führt in beide Richtungen.
 - Weiches Licht mit Schatten, Dunst und Sonnenschein, bewegtes Gras, Bach und See mit Spiegelung
 - Spielstand im Browser des Geräts, kein Konto, keine Daten auf einem Server
 
@@ -50,16 +52,18 @@ Das Spiel kennt drei Stufen: Einfach, Mittel und Hoch. In der Einstellung «Auto
 
 | Datei | Inhalt |
 | --- | --- |
-| `src/content.ts` | Alle Texte und Spielwerte: Übungen, Lektionen, Gespräche, Kosten |
-| `src/world.ts` | Die Landschaft, im Code erzeugt: Gelände, Pflanzen, Wasser, Brücke, Steg, Ferne, Licht |
+| `src/stufen/` | Texte und Spielwerte jeder Landschaft: Übungen, Lektionen, Gespräche, Kosten (`typen.ts` die Form, `index.ts` die Reihenfolge) |
+| `src/content.ts` | Gemeinsame Formen und Texte |
+| `src/grundwelt.ts` | Was jede Landschaft hat: Licht, Schatten, Himmel, Nebel, Wecken, Orte der Stille, Schwaden |
+| `src/bausteine.ts` | Gemeinsame Bausteine: See, Bach, Boden mit Wegen, Gras, Felsen, Nadelbäume |
+| `src/welten/` | Die Landschaften selbst, im Code erzeugt: `nebeltal.ts`, `fluesterwald.ts` |
 | `src/material.ts` | Gemeinsame Schattierung: Schlafen und Erwachen, Nebel, Himmel, kleine Lichter |
-| `src/figuren.ts` | Wanderfigur, Fährfrau und Boot |
+| `src/figuren.ts` | Wanderfigur, Fährfrau, Holzsammler und Boot |
 | `src/geo.ts` | Werkzeuge zum Formen, Färben und Zusammenfügen von Körpern |
 | `src/nachbild.ts` | Nachbearbeitung des Bildes |
 | `src/main.ts` | Spielablauf: Wandern, Kamera, Meditation, Wecken, Begegnung, Abschluss |
 | `src/audio.ts` | Klangwelt und Gong, im Browser erzeugt |
 | `src/save.ts` | Spielstand |
-| `src/stufen/` | Inhalte der nächsten Landschaften, zuerst der Flüsterwald (noch nicht eingebaut) |
 | `docs/stufen.md` | Bauplan für die Stufen 2 bis 7 |
 | `docs/uebergabe.md` | Stand, Aufbau, nächste Schritte, Stolpersteine |
 | `werkzeug/` | Prüfskripte für den Browser und Erzeugung der veröffentlichten Einzeldatei |

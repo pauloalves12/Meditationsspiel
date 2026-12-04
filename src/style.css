@@ -71,6 +71,9 @@ button {
 #hell.an {
   opacity: 1;
 }
+#hell.schnell {
+  transition: opacity 1.4s ease;
+}
 
 /* Kopfzeile */
 #kopf {

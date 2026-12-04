@@ -17,7 +17,7 @@ Jede Landschaft bekommt eine eigene Besonderheit beim Meditieren mit offenen Aug
 
 **Thema:** Den Körper spüren. **Rang unterwegs:** Lauschende. **Figur:** Der Holzsammler.
 
-Alle Texte und Werte stehen fertig in `src/stufen/fluesterwald.ts`.
+Gebaut (Fassung 6, Dezember 2026). Texte und Werte stehen in `src/stufen/fluesterwald.ts`, die Landschaft in `src/welten/fluesterwald.ts`, der Holzsammler in `src/figuren.ts` (`baueHolzsammler`).
 
 ### Leitgedanke
 
@@ -61,7 +61,7 @@ Ein kräftiger, älterer Mann, leicht gebeugt, mit einem Bündel Äste auf dem R
 
 Gebaut wird er mit denselben Bausteinen wie die Fährfrau (`baueKopf`, `Glied`, `aufKopf` in `src/figuren.ts`). Neu sind das Bündel als eigener Körper mit einem Wert von 1 bis 0 für seine Grösse und eine gebeugte Haltung, die sich mit jedem Gespräch aufrichtet.
 
-Die Fährfrau bleibt am Anlegesteg, bis der Wald halb geweckt ist. Dann fährt sie weiter. Ihre zwei Sätze stehen unter `FAEHRFRAU_IM_WALD`.
+Die Fährfrau bleibt am Anlegesteg und bringt einen auf Wunsch jederzeit ins Nebeltal zurück. Ihre zwei Sätze (vor und nach der Hälfte des Weckens) stehen unter `FAEHRFRAU_IM_WALD`. So gebaut im Dezember 2026; die frühere Idee, dass sie weiterfährt, ist verworfen, damit der Rückweg immer offen bleibt.
 
 ### Abschluss
 
@@ -142,4 +142,4 @@ Schlafend: graugrün, stumpf, kaum Kontrast, kein Laut ausser einem gelegentlich
 - **Licht:** Bleibt eine einzige Währung über alle Landschaften. Die Kosten steigen leicht (125, 150, 160, 170, 185, 180 Licht).
 - **Regelmässigkeit:** Wer an mehreren Tagen kommt, sieht einen wärmeren Himmel. Pausen kosten nichts. Das ist im Konzept zugesagt und noch nicht gebaut.
 - **Stimme:** Laut Entscheid ab Stufe 3 als Möglichkeit. Bis dahin Text, Gong und Klang.
-- **Reihenfolge beim Bauen:** Zuerst der Umbau auf mehrere Landschaften (siehe `docs/uebergabe.md`), dann Stufe 2. Jede weitere Stufe wird erst nach Paulos Rückmeldung zur vorherigen gebaut.
+- **Reihenfolge beim Bauen:** Der Umbau auf mehrere Landschaften und Stufe 2 sind gebaut (siehe `docs/uebergabe.md`). Jede weitere Stufe wird erst nach Paulos Rückmeldung zur vorherigen gebaut.

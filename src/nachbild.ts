@@ -42,6 +42,7 @@ const ABSCHLUSS = {
 export class Nachbild {
   private composer: EffectComposer;
   private ende: ShaderPass;
+  private durchgang: RenderPass;
 
   /** Nicht jedes Gerät kann in hellen Zwischenbildern rechnen. Dann bleibt die Nachbearbeitung aus. */
   static moeglich(renderer: THREE.WebGLRenderer): boolean {
@@ -52,7 +53,8 @@ export class Nachbild {
     const g = renderer.getDrawingBufferSize(new THREE.Vector2());
     const ziel = new THREE.WebGLRenderTarget(Math.max(1, g.x), Math.max(1, g.y), { type: THREE.HalfFloatType, samples: glaettung });
     this.composer = new EffectComposer(renderer, ziel);
-    this.composer.addPass(new RenderPass(scene, kamera));
+    this.durchgang = new RenderPass(scene, kamera);
+    this.composer.addPass(this.durchgang);
     this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(g.x, g.y), 0.42, 0.72, 0.95));
     this.ende = new ShaderPass(ABSCHLUSS);
     this.composer.addPass(this.ende);
@@ -65,6 +67,11 @@ export class Nachbild {
       ziel.samples = punkte;
       ziel.dispose();
     }
+  }
+
+  /** Beim Wechsel der Landschaft wird eine andere Szene gezeichnet. */
+  szene(s: THREE.Scene): void {
+    this.durchgang.scene = s;
   }
 
   groesse(breite: number, hoehe: number, pixel: number): void {

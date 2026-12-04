@@ -1,4 +1,4 @@
-// Prüft Gespräch, Wecken und die Überfahrt. usage: node ende.cjs <name> <w> <h> <q>
+// Prüft Gespräch, Wecken, die Überfahrt und die Ankunft im Flüsterwald. usage: node ende.cjs <name> <w> <h> <q>
 const { chromium } = require('playwright');
 (async () => {
   const [name, w, h, q] = process.argv.slice(2);
@@ -42,8 +42,9 @@ const { chromium } = require('playwright');
   console.log('Karte:', (await p.textContent('#tafelInhalt')).replace(/\s+/g, ' ').slice(0, 200));
   await p.click('[data-a=zu]'); await vor(3); await p.waitForTimeout(3600); await shot('zurueck');
   console.log('Lage:', JSON.stringify(await p.evaluate(() => { const g = window.__spiel; return { x: g.spieler.x, z: g.spieler.z, y: g.spieler.y, zustand: g.zustand(), boot: g.welt.boot.gruppe.position.toArray() }; })));
-  await geh(6.9, -33.2);
-  console.log('Frau danach:', await p.textContent('#handlung'));
+  // Die Überfahrt endet im Flüsterwald. Dort wartet die Fährfrau am Steg.
+  await geh(-1.9, 37.4);
+  console.log('Frau im Wald:', await p.textContent('#handlung'));
   await p.click('#handlung'); await shot('frau-danach');
   console.log('Satz:', (await p.textContent('#tafelInhalt')).replace(/\s+/g, ' ').slice(0, 200));
   console.log('Stand:', JSON.stringify(await p.evaluate(() => window.__spiel.stand())));
