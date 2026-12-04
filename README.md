@@ -11,6 +11,7 @@ Dies ist **Stufe 1: Das Nebeltal**, die erste von sieben geplanten Landschaften.
 - Drei angeleitete Atemübungen, Gong und eine Klangwelt, die mit jedem geweckten Element reicher wird
 - Acht Dinge, die man mit Licht wecken kann
 - Die Fährfrau mit vier Gesprächen, die sich über die Besuche entwickeln
+- Wanderfigur und Fährfrau mit Gesicht, Armen und Beinen: Sie gehen, sitzen und staken
 - Das Wegbuch mit vier Lektionen und je einer Übung für den Alltag
 - Der Abschluss: Man steigt zur Fährfrau ins Boot und fährt mit ihr über den See, dem Flüsterwald entgegen. Danach bringt die Fähre einen zurück ins erwachte Tal.
 - Weiches Licht mit Schatten, Dunst und Sonnenschein, bewegtes Gras, Bach und See mit Spiegelung
@@ -58,5 +59,9 @@ Das Spiel kennt drei Stufen: Einfach, Mittel und Hoch. In der Einstellung «Auto
 | `src/main.ts` | Spielablauf: Wandern, Kamera, Meditation, Wecken, Begegnung, Abschluss |
 | `src/audio.ts` | Klangwelt und Gong, im Browser erzeugt |
 | `src/save.ts` | Spielstand |
+| `src/stufen/` | Inhalte der nächsten Landschaften, zuerst der Flüsterwald (noch nicht eingebaut) |
+| `docs/stufen.md` | Bauplan für die Stufen 2 bis 7 |
+| `docs/uebergabe.md` | Stand, Aufbau, nächste Schritte, Stolpersteine |
+| `werkzeug/` | Prüfskripte für den Browser und Erzeugung der veröffentlichten Einzeldatei |
 
 Technik: Three.js auf WebGL 2, TypeScript, Vite. Es werden keine Bild-, Modell- oder Tondateien geladen.
