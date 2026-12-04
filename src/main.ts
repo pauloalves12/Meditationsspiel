@@ -4,6 +4,8 @@
 import * as THREE from 'three';
 import { Nebeltal, STEG, BOOT_ORT, EINSTIEG, WASSER_Y } from './welten/nebeltal';
 import { Fluesterwald } from './welten/fluesterwald';
+import { Spiegelsee } from './welten/spiegelsee';
+import type { Uebergang } from './grundwelt';
 import { baueWanderfigur } from './figuren';
 import { Nachbild } from './nachbild';
 import { glatt, misch, klemme, dreheZu } from './geo';
@@ -12,6 +14,7 @@ import { laden, speichern, loeschen, neuesGebiet, type Spielstand, type Gebiet }
 import { DAUERN, lichtFuer, type Weckbar, type Uebung } from './content';
 import { STUFEN, RAENGE, stufeMit } from './stufen';
 import { FAEHRFRAU_IM_WALD } from './stufen/fluesterwald';
+import { FAEHRFRAU_AM_SEE } from './stufen/spiegelsee';
 import type { StufenInhalt } from './stufen/typen';
 
 const param = new URLSearchParams(location.search);
@@ -51,8 +54,12 @@ let gebiet: Gebiet = gebietVon(inhalt);
 stand.stufe = inhalt.id;
 speichern(stand);
 
-type Welt = Nebeltal | Fluesterwald;
-const baueWelt = (s: StufenInhalt): Welt => (s.id === 'fluesterwald' ? new Fluesterwald(mobil) : new Nebeltal(mobil));
+type Welt = Nebeltal | Fluesterwald | Spiegelsee;
+const baueWelt = (s: StufenInhalt): Welt =>
+  s.id === 'fluesterwald' ? new Fluesterwald(mobil) : s.id === 'spiegelsee' ? new Spiegelsee(mobil) : new Nebeltal(mobil);
+/** Landschaften, die mit einem gemeinsamen Aufstieg enden */
+type Steigend = Fluesterwald | Spiegelsee;
+const steigend = (w: Welt): w is Steigend => w instanceof Fluesterwald || w instanceof Spiegelsee;
 let welt: Welt = baueWelt(inhalt);
 
 const figur = baueWanderfigur(welt.schein);
@@ -70,6 +77,8 @@ const dativ = (name: string): string => name.replace(/^Die /, 'der ').replace(/^
 /** Wie viele Landschaften abgeschlossen sind */
 const abgeschlossen = (): number => STUFEN.filter((s) => stand.gebiete[s.id]?.fertig).length;
 const rang = (): string => RAENGE[Math.min(RAENGE.length - 1, inhalt.nummer - 1 + (gebiet.fertig ? 1 : 0))];
+/** Ab dem zweiten Abschluss trägt die Wanderfigur eine Laterne, ab dem dritten brennt sie hell. */
+const laterne = (n: number): void => figur.setzeLaterne(n >= 3 ? 2 : n >= 2 ? 1 : 0);
 
 // ---------- Grafikstufen ----------
 // 2 = hoch, 1 = mittel, 0 = einfach. «Automatisch» beginnt hoch und nimmt zurück, wenn das Bild ruckelt.
@@ -208,8 +217,9 @@ function wendeAn(sofort: boolean): void {
   }
   gebiet.ort.forEach((n, i) => welt.setzeOrt(i, ortRadius(n), n > 0 ? 1 : 0, sofort));
   welt.setzeGlobal(globalWert(), sofort);
-  if (welt instanceof Fluesterwald) welt.setzeSammler(gebiet.gespraech, gebiet.fertig);
+  welt.setzeBegegnung(gebiet.gespraech, gebiet.fertig);
   figur.setzeRang(abgeschlossen() > 0);
+  laterne(abgeschlossen());
   zeigeLicht();
 }
 
@@ -354,6 +364,7 @@ type Nah =
   | { typ: 'ort'; i: number }
   | { typ: 'begegnung' }
   | { typ: 'faehre' }
+  | { typ: 'uebergang'; u: Uebergang }
   | { typ: 'wecken'; w: Weckbar; grund: string | null };
 let nah: Nah | null = null;
 
@@ -386,10 +397,12 @@ function findeNah(): Nah | null {
   });
   const f = welt.begegnung.position;
   pruefe(f.x, f.z, 3, { typ: 'begegnung' });
-  if (welt instanceof Fluesterwald) {
+  if (welt instanceof Fluesterwald || welt instanceof Spiegelsee) {
     const ff = welt.faehrfrau.gruppe.position;
     pruefe(ff.x, ff.z, 3, { typ: 'faehre' });
   }
+  // Wege in die Nachbarlandschaft, sobald sie offen ist
+  for (const u of welt.uebergaenge) if (offen(stufeMit(u.ziel))) pruefe(u.x, u.z, 2.4, { typ: 'uebergang', u });
   for (const w of inhalt.weckbar) {
     if (gebiet.geweckt.includes(w.id)) continue;
     const [x, z] = punkt(w);
@@ -405,6 +418,7 @@ function zeigeHandlung(): void {
   if (n.typ === 'ort') text = `Hinsetzen · ${inhalt.orte[n.i].name}`;
   else if (n.typ === 'begegnung') text = `Mit ${dativ(inhalt.begegnung)} sprechen`;
   else if (n.typ === 'faehre') text = 'Mit der Fährfrau sprechen';
+  else if (n.typ === 'uebergang') text = n.u.text;
   else {
     text = `${n.w.akk} wecken · ${n.w.kosten} Licht`;
     matt = n.grund !== null;
@@ -419,6 +433,7 @@ handlung.addEventListener('click', () => {
   if (nah.typ === 'ort') waehleMeditation(nah.i);
   else if (nah.typ === 'begegnung') sprich();
   else if (nah.typ === 'faehre') sprichFaehre();
+  else if (nah.typ === 'uebergang') wechsle(stufeMit(nah.u.ziel));
   else if (nah.grund) hinweis(nah.grund, 6);
   else wecke(nah.w);
 });
@@ -488,20 +503,55 @@ function sprich(): void {
     tafel(`<p class="sprecher">${wer}</p><p class="zitat">«${erwiderung}»</p>${seite}<div class="fuss"><span></span><button class="haupt" data-a="zu">Weiter</button></div>`, {
       zu: () => {
         schliesseTafel();
-        // Der Holzsammler trägt nach jedem Gespräch etwas weniger. Nach dem letzten geht er voraus zum Hang.
-        if (welt instanceof Fluesterwald) welt.setzeSammler(gebiet.gespraech, false, true);
+        // Die Figur verändert sich nach jedem Gespräch. Nach dem letzten geht sie voraus zum Ort des Abschlusses.
+        welt.setzeBegegnung(gebiet.gespraech, false, true);
       },
     }, true);
   };
   zeigeZeile();
 }
 
-/** Die Fährfrau im Flüsterwald bringt einen zurück ins Nebeltal. */
+/** Die Fährfrau im Flüsterwald bringt einen zurück ins Nebeltal. Am Spiegelsee fährt sie zur Insel und zurück. */
 function sprichFaehre(): void {
+  if (welt instanceof Spiegelsee) {
+    const fs = FAEHRFRAU_AM_SEE;
+    partner = welt.faehrfrau.gruppe;
+    if (welt.faehreAufInsel) return frage('Die Fährfrau', fs.aufInsel, fs.zurueck, fs.nein, () => setzeUeber(false));
+    const satz = fs.saetze[gebiet.geweckt.includes('trittsteine') ? 1 : 0];
+    return frage('Die Fährfrau', satz, fs.hin, fs.nein, () => setzeUeber(true));
+  }
   if (!(welt instanceof Fluesterwald)) return;
   partner = welt.faehrfrau.gruppe;
   const satz = FAEHRFRAU_IM_WALD.saetze[gebiet.geweckt.length * 2 >= inhalt.weckbar.length ? 1 : 0];
   frage('Die Fährfrau', satz, FAEHRFRAU_IM_WALD.ja, FAEHRFRAU_IM_WALD.nein, () => wechsle(STUFEN[0]));
+}
+
+/** Die Fähre am Spiegelsee: Das Bild wird kurz hell, dann ist man drüben. */
+function setzeUeber(insel: boolean): void {
+  if (!(welt instanceof Spiegelsee) || zustand === 'wechsel') return;
+  const w = welt;
+  schliesseTafel();
+  zustand = 'wechsel';
+  spieler.ziel = null;
+  zeige(kopf, false);
+  zeige(handlung, false);
+  zeige(hinweisEl, false);
+  hell.classList.add('schnell', 'an');
+  setTimeout(() => {
+    if (welt !== w) return;
+    const a = w.setzeFaehre(insel);
+    spieler.x = a.x;
+    spieler.z = a.z;
+    spieler.y = w.bodenHoehe(a.x, a.z);
+    spieler.dreh = a.dreh;
+    spieler.geht = false;
+    sicht.winkel = a.blick;
+    springeKamera = true;
+    zustand = 'frei';
+    hell.classList.remove('an');
+    setTimeout(() => hell.classList.remove('schnell'), 3300);
+    zeige(kopf, true);
+  }, 1500);
 }
 
 // ---------- Meditation ----------
@@ -552,7 +602,7 @@ function waehleMeditation(ort: number): void {
        <p>${uebung.einleitung}</p>
        <div class="wahl">${dauern}</div>
        <div class="wahl spalte">
-         <button data-a="offen" class="${wahlZu ? '' : 'gewaehlt'}">Mit offenen Augen<small>Die Welt atmet mit. Halte beim Einatmen gedrückt, lass beim Ausatmen los. Oder schau einfach zu.</small></button>
+         <button data-a="offen" class="${wahlZu ? '' : 'gewaehlt'}">Mit offenen Augen<small>Die Welt atmet mit. Halte beim Einatmen gedrückt, lass beim Ausatmen los. Oder schau einfach zu.${inhalt.offenHinweis ?? ''}</small></button>
          <button data-a="geschlossen" class="${wahlZu ? 'gewaehlt' : ''}">Mit geschlossenen Augen<small>Der Bildschirm wird dunkel. Ein Gong holt dich zurück.</small></button>
        </div>
        <div class="fuss"><button class="text" data-a="zu">Noch nicht</button><button class="haupt" data-a="los">Beginnen</button></div>`,
@@ -571,6 +621,9 @@ function starteMeditation(ort: number, uebung: Uebung): void {
   spieler.x = inhalt.orte[ort].x;
   spieler.z = inhalt.orte[ort].z;
   spieler.ziel = null;
+  // Wo die Landschaft einen Blick vorgibt, sitzt die Figur in diese Richtung
+  const mb = welt.meditationsBlick(spieler.x, spieler.z);
+  if (mb.ziel) spieler.dreh = Math.atan2(mb.ziel[0] - spieler.x, mb.ziel[1] - spieler.z);
   med = {
     ort, minuten: wahlMinuten, zu: wahlZu, start: jetztMs(), dauer: wahlMinuten * sekProMin(), uebung,
     zeile: -2, atem: 0, steigt: true, gedrueckt: false, letzteEingabe: -1e9, letzteBlume: 0, blumen: 0, fertig: false,
@@ -639,7 +692,7 @@ function lasseWachsen(m: Meditation): void {
     const w = (n + versuch) * 2.399963 + m.ort;
     const r = 1.5 + Math.sqrt((n % 90) + versuch) * 0.62;
     const x = o.x + Math.cos(w) * r, z = o.z + Math.sin(w) * r;
-    if (!welt.blumeMoeglich(x, z)) continue;
+    if (!welt.blumeMoeglich(x, z) || gebiet.blumen.some((b) => (b[0] - x) ** 2 + (b[1] - z) ** 2 < 0.09)) continue;
     const farbe = Math.floor(Math.random() * 6);
     if (gebiet.blumen.length < 400) gebiet.blumen.push([Math.round(x * 100) / 100, Math.round(z * 100) / 100, farbe]);
     welt.blumeDazu(x, z, farbe, true);
@@ -864,9 +917,11 @@ function beendeFinale(): void {
   ankommen();
 }
 
-// ---------- Abschluss im Flüsterwald: der Aufstieg ----------
-// Der Holzsammler setzt sein Bündel ab und legt die Äste als Stufen den Hang hinauf. Dann steigen beide hoch,
-// und oben sieht man zurück auf den Wald, den See und das Nebeltal.
+// ---------- Abschluss im Flüsterwald und am Spiegelsee: der Aufstieg ----------
+// Im Wald setzt der Holzsammler sein Bündel ab und legt die Äste als Stufen den Hang hinauf.
+// Am See rücken die Steine des Felspfads zu Stufen zusammen, während der Wolkenzähler zuschaut.
+// Dann steigen beide hoch, und oben sieht man zurück auf das, was man hinter sich lässt.
+// Alle Abstände sind für den Hang im Wald gedacht, der nach Norden ansteigt. Andere Hänge drehen sie mit.
 
 interface Aufstieg {
   t: number;
@@ -875,15 +930,19 @@ interface Aufstieg {
   karte: boolean;
 }
 let aufstieg: Aufstieg | null = null;
-/** Ab wann die Wanderfigur die Stufen hinaufgeht und wann sie oben ist */
-const HOCH_LOS = 8.6, HOCH_OBEN = 17.5;
+
+/** Dreht einen Versatz vom Waldhang auf den Hang der aktuellen Landschaft. */
+function gedreht(dx: number, dz: number, phi: number): [number, number] {
+  const c = Math.cos(phi), s = Math.sin(phi);
+  return [dx * c + dz * s, -dx * s + dz * c];
+}
 
 function starteAufstieg(): void {
-  if (!(welt instanceof Fluesterwald)) return;
+  if (!steigend(welt)) return;
   zustand = 'finale';
   spieler.ziel = null;
-  const fuss = welt.aufstiegWeg[0];
-  aufstieg = { t: 0, weg: [[spieler.x, spieler.z], [fuss[0] - 0.9, fuss[1] + 1.6]], gong: false, karte: false };
+  const fuss = welt.aufstiegWeg[0], [vx, vz] = gedreht(-0.9, 1.6, welt.aufstiegDreh);
+  aufstieg = { t: 0, weg: [[spieler.x, spieler.z], [fuss[0] + vx, fuss[1] + vz]], gong: false, karte: false };
   zeige(kopf, false);
   zeige(handlung, false);
   zeige(hinweisEl, false);
@@ -892,22 +951,22 @@ function starteAufstieg(): void {
 }
 
 function taktAufstieg(dt: number): void {
-  const a = aufstieg!, w = welt as Fluesterwald;
+  const a = aufstieg!, w = welt as Steigend, { los, oben } = w.aufstiegZeit, phi = w.aufstiegDreh;
   a.t += dt;
   const t = a.t;
   w.taktAufstieg(t, klang);
   let p: { x: number; z: number; dreh: number };
-  if (t < HOCH_LOS) {
+  if (t < los) {
     // Zum Fuss des Hangs gehen und zuschauen, wie die Stufen entstehen
     p = aufWeg(a.weg, glatt(0, 1, t / 2.6));
     spieler.geht = t < 2.6 && Math.hypot(a.weg[0][0] - a.weg[1][0], a.weg[0][1] - a.weg[1][1]) > 0.3;
-    if (!spieler.geht) p.dreh = Math.PI;
+    if (!spieler.geht) p.dreh = Math.PI + phi;
   } else {
-    const k = klemme((t - HOCH_LOS) / (HOCH_OBEN - HOCH_LOS), 0, 1);
+    const k = klemme((t - los) / (oben - los), 0, 1);
     p = aufWeg([a.weg[1], ...w.aufstiegWeg], k * (2 - k) * 0.5 + k * 0.5);
     spieler.geht = k < 1;
     // Oben dreht sich die Figur um und schaut zurück
-    if (!spieler.geht) p.dreh = 0;
+    if (!spieler.geht) p.dreh = phi;
   }
   spieler.x = p.x;
   spieler.z = p.z;
@@ -915,29 +974,33 @@ function taktAufstieg(dt: number): void {
   spieler.dreh = dreheZu(spieler.dreh, p.dreh, dt * (spieler.geht ? 7 : 2));
   if (spieler.geht) spieler.schritt += dt * 9;
 
-  if (!a.gong && t > HOCH_OBEN + 1.2) {
+  if (!a.gong && t > oben + 1.2) {
     a.gong = true;
     klang.gong(0.9);
+    // Mit dem Gong leuchtet die Laterne auf (oder brennt heller)
+    laterne(abgeschlossen() + (gebiet.fertig ? 0 : 1));
   }
-  if (!a.karte && t > HOCH_OBEN + 4.2) {
+  if (!a.karte && t > oben + 4.2) {
     a.karte = true;
     gebiet.fertig = true;
     speichern(stand);
-    zeigeAbschluss(beendeAufstieg);
+    // Gibt es eine nächste Landschaft, führt der Knopf hinein. Sonst steht man wieder am Fuss der Stufen.
+    const naechste = STUFEN[inhalt.nummer];
+    zeigeAbschluss(naechste ? () => wechsle(naechste) : beendeAufstieg);
   }
 }
 
-/** Nach dem Aufstieg steht man wieder am Fuss der Stufen. Der Holzsammler wartet ohne Bündel an der Lichtung. */
+/** Nach dem Aufstieg steht man wieder am Fuss der Stufen. Die Figur der Landschaft wartet an ihrem Platz. */
 function beendeAufstieg(): void {
-  if (!(welt instanceof Fluesterwald)) return;
+  if (!steigend(welt)) return;
   aufstieg = null;
-  const [x, z] = welt.aufstiegWeg[0];
-  spieler.x = x - 0.6;
-  spieler.z = z + 2.2;
+  const [x, z] = welt.aufstiegWeg[0], phi = welt.aufstiegDreh, [vx, vz] = gedreht(-0.6, 2.2, phi);
+  spieler.x = x + vx;
+  spieler.z = z + vz;
   spieler.y = welt.bodenHoehe(spieler.x, spieler.z);
-  spieler.dreh = 0;
+  spieler.dreh = phi;
   spieler.geht = false;
-  sicht.winkel = Math.PI * 0.95;
+  sicht.winkel = Math.PI * 0.95 + phi;
   sicht.neigung = 0.42;
   springeKamera = true;
   schliesseTafel();
@@ -950,6 +1013,9 @@ function beendeAufstieg(): void {
 
 /** Baut die Landschaft um: Die alte wird freigegeben, die neue entsteht an ihrer Stelle. */
 function baueUm(ziel: StufenInhalt): void {
+  const vorher = inhalt.id;
+  aufstieg = null;
+  zuFuss = false;
   welt.scene.remove(figur.gruppe);
   welt.entsorge();
   inhalt = ziel;
@@ -963,7 +1029,10 @@ function baueUm(ziel: StufenInhalt): void {
   klang.leere();
   for (const b of gebiet.blumen) welt.blumeDazu(b[0], b[1], b[2], false);
   wendeAn(true);
-  const a = welt.ankunft;
+  // Wer zu Fuss aus der Nachbarlandschaft kommt, steht dort, wo der Weg herüberführt
+  const von = welt.ankunftVon(vorher);
+  zuFuss = von !== null;
+  const a = von ?? welt.ankunft;
   spieler.x = a.x;
   spieler.z = a.z;
   spieler.y = welt.bodenHoehe(a.x, a.z);
@@ -977,6 +1046,9 @@ function baueUm(ziel: StufenInhalt): void {
   springeKamera = true;
   renderer.compile(welt.scene, kamera);
 }
+
+/** Kam man beim letzten Wechsel zu Fuss aus der Nachbarlandschaft? */
+let zuFuss = false;
 
 /** Kurz hell werden, die andere Landschaft aufbauen, dort ankommen. */
 function wechsle(ziel: StufenInhalt): void {
@@ -1000,7 +1072,8 @@ function ankommen(): void {
   setTimeout(() => hell.classList.remove('schnell'), 3300);
   zeige(kopf, true);
   messWarten = 4;
-  hinweis(inhalt.saetze.ankunft, 9);
+  const s = inhalt.saetze;
+  hinweis((zuFuss && s.ankunftZuFuss) || (gebiet.geweckt.length > 0 && s.ankunftWieder) || s.ankunft, 9);
 }
 
 // ---------- Eingabe ----------
@@ -1028,6 +1101,11 @@ const zoome = (faktor: number): void => {
 
 canvas.addEventListener('pointerdown', (e) => {
   if (zustand === 'meditation' && med) {
+    // Am Spiegelsee löst sich eine Wolke auf, wenn man sie antippt (am Himmel oder im Wasser)
+    if (!med.zu && welt instanceof Spiegelsee) {
+      strahl.setFromCamera(new THREE.Vector2((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1), kamera);
+      if (welt.tippeWolke(strahl)) klang.loesen();
+    }
     med.gedrueckt = true;
     med.letzteEingabe = jetztMs();
     return;
@@ -1158,8 +1236,9 @@ function taktSpieler(dt: number): void {
   }
   const sitzt = zustand === 'meditation' || zustand === 'rueckkehr' || (finale !== null && finale.t > 4.1);
   spieler.sitz += ((sitzt ? 1 : 0) - spieler.sitz) * Math.min(1, dt * 2.5);
-  // Beim Meditieren sitzt die Figur auf dem Stein, nicht darin
-  figur.gruppe.position.set(spieler.x, spieler.y + (finale ? 0 : spieler.sitz * 0.16), spieler.z);
+  // Beim Meditieren sitzt die Figur auf dem Stein, nicht darin. Steht sie schon auf einer Steinplatte, bleibt sie dort.
+  const ueberBoden = spieler.y - welt.hoehe(spieler.x, spieler.z);
+  figur.gruppe.position.set(spieler.x, spieler.y + (finale ? 0 : spieler.sitz * Math.max(0, 0.16 - ueberBoden)), spieler.z);
   figur.gruppe.rotation.y = spieler.dreh;
   const ring = welt.zielRing.material as THREE.MeshBasicMaterial;
   ring.opacity = spieler.ziel ? Math.max(0.35, ring.opacity - dt) : Math.max(0, ring.opacity - dt * 3);
@@ -1203,24 +1282,30 @@ function taktKamera(dt: number, zeit: number): void {
     rate = 2.2;
   } else if (aufstieg) {
     // Erst von schräg unten auf den Hang, dann hinter den beiden die Stufen hinauf, oben der Blick zurück
-    const w = welt as Fluesterwald, t = aufstieg.t, [fx, fz] = w.aufstiegWeg[0], fy = w.hoehe(fx, fz);
-    const oben = glatt(HOCH_OBEN - 1.5, HOCH_OBEN + 2.5, t);
+    const w = welt as Steigend, t = aufstieg.t, [fx, fz] = w.aufstiegWeg[0], fy = w.hoehe(fx, fz);
+    const { los, oben: hinauf } = w.aufstiegZeit, phi = w.aufstiegDreh;
+    const oben = glatt(hinauf - 1.5, hinauf + 2.5, t);
     const hoch = kamera.aspect < 0.8 ? 1.25 : 1;
-    if (t < HOCH_LOS - 0.6) {
-      zielOrt.set(fx - 6.5 * hoch, fy + 3.6, fz + 9.5 * hoch);
-      zielBlick.set(fx + 0.8, fy + 3.2, fz - 6.5);
+    /** Setzt v auf einen Punkt neben (bx, by, bz), der Versatz gedreht auf den Hang */
+    const neben = (v: THREE.Vector3, bx: number, by: number, bz: number, dx: number, dy: number, dz: number): void => {
+      const [rx, rz] = gedreht(dx, dz, phi);
+      v.set(bx + rx, by + dy, bz + rz);
+    };
+    if (t < los - 0.6) {
+      neben(zielOrt, fx, fy, fz, -6.5 * hoch, 3.6, 9.5 * hoch);
+      neben(zielBlick, fx, fy, fz, 0.8, 3.2, -6.5);
       rate = 1.4;
     } else {
-      zielOrt.set(p.x - 1.6, p.y + 3.4, p.z + 7.2 * hoch);
-      zielBlick.set(p.x + 0.3, p.y + 1.6, p.z - 4);
+      neben(zielOrt, p.x, p.y, p.z, -1.6, 3.4, 7.2 * hoch);
+      neben(zielBlick, p.x, p.y, p.z, 0.3, 1.6, -4);
       rate = 1.6;
     }
     if (oben > 0) {
-      // Von hinten über die Schultern der beiden hinunter auf Wald, See und Nebeltal
+      // Von hinten über die Schultern der beiden hinunter auf das, was hinter ihnen liegt
       const [ox, oz] = w.aufstiegWeg[w.aufstiegWeg.length - 1], oy = w.bodenHoehe(ox, oz);
-      hilf.set(ox + 1.2, oy + 3.6, oz - 5.5 * hoch);
+      neben(hilf, ox, oy, oz, 1.2, 3.6, -5.5 * hoch);
       zielOrt.lerp(hilf, oben);
-      hilf.set(ox - 2, oy - 6, oz + 40);
+      neben(hilf, ox, oy, oz, -2, -6, 40);
       zielBlick.lerp(hilf, oben);
       rate = misch(rate, 0.7, oben);
     }
@@ -1237,9 +1322,11 @@ function taktKamera(dt: number, zeit: number): void {
     zielBlick.set(f.x + dx * 0.55, f.y + 0.4, f.z + dz * 0.55);
     rate = 2.4;
   } else if (zustand === 'meditation') {
-    const w = sicht.winkel + Math.sin(zeit * 0.04) * 0.55;
-    zielOrt.set(p.x + Math.sin(w) * 9.5 * hoch, p.y + 4.4, p.z + Math.cos(w) * 9.5 * hoch);
-    zielBlick.set(p.x, p.y + 1.1, p.z);
+    // Die Kamera kreist langsam. Gibt die Landschaft einen Blick vor, bleibt sie hinter der Figur und pendelt nur leicht.
+    const mb = welt.meditationsBlick(p.x, p.z);
+    const w = mb.ziel ? Math.atan2(p.x - mb.ziel[0], p.z - mb.ziel[1]) + Math.sin(zeit * 0.04) * 0.3 : sicht.winkel + Math.sin(zeit * 0.04) * 0.55;
+    zielOrt.set(p.x + Math.sin(w) * mb.abstand * hoch, p.y + mb.hoehe, p.z + Math.cos(w) * mb.abstand * hoch);
+    zielBlick.set(p.x, p.y + mb.blick, p.z);
     rate = 0.5;
   } else if (zustand === 'rueckkehr') {
     zielOrt.set(p.x + sw * 17 * hoch + cw * 3, p.y + 11.5, p.z + cw * 17 * hoch - sw * 3);
@@ -1333,6 +1420,7 @@ function schritt(dt: number): void {
 
   taktKamera(dt, zeit);
   welt.takt(dt, zeit, kamera);
+  klang.wind(welt.windKraft);
   klang.takt(dt);
 }
 

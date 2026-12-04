@@ -41,6 +41,39 @@ export function abstandLinie(x: number, z: number, p: number[][]): number {
 
 export const weichMax = (a: number, b: number, k: number): number => 0.5 * (a + b + Math.sqrt((a - b) * (a - b) + k * k));
 
+/** Ort auf einem Weg aus Strecken, t von 0 bis 1 nach der Länge gemessen. */
+export function aufStrecke(weg: number[][], t: number): { x: number; z: number; dreh: number } {
+  const laengen = weg.slice(1).map((p, i) => Math.hypot(p[0] - weg[i][0], p[1] - weg[i][1]));
+  let rest = Math.min(1, Math.max(0, t)) * laengen.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < laengen.length; i++) {
+    if (rest <= laengen[i] || i === laengen.length - 1) {
+      const a = weg[i], b = weg[i + 1], k = laengen[i] > 1e-6 ? Math.min(1, rest / laengen[i]) : 1;
+      return { x: misch(a[0], b[0], k), z: misch(a[1], b[1], k), dreh: Math.atan2(b[0] - a[0], b[1] - a[1]) };
+    }
+    rest -= laengen[i];
+  }
+  return { x: weg[0][0], z: weg[0][1], dreh: 0 };
+}
+
+/** Länge eines Wegs aus Strecken */
+export const laenge = (weg: number[][]): number => weg.slice(1).reduce((a, p, i) => a + Math.hypot(p[0] - weg[i][0], p[1] - weg[i][1]), 0);
+
+/** Wo auf einem Weg (in Metern) ein Punkt liegt, und wie weit er seitlich davon ist */
+export function aufWegLage(weg: number[][], x: number, z: number): { s: number; d: number } {
+  let best = Infinity, bs = 0, s = 0;
+  for (let i = 0; i < weg.length - 1; i++) {
+    const ax = weg[i][0], az = weg[i][1], dx = weg[i + 1][0] - ax, dz = weg[i + 1][1] - az, l = Math.hypot(dx, dz);
+    const t = Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / (l * l)));
+    const d = Math.hypot(x - ax - dx * t, z - az - dz * t);
+    if (d < best) {
+      best = d;
+      bs = s + t * l;
+    }
+    s += l;
+  }
+  return { s: bs, d: best };
+}
+
 // ---------- Farben ----------
 
 export const F = (hex: string) => new THREE.Color(hex);
@@ -51,6 +84,17 @@ export const glsl = (hex: string): string => {
 export const WEISS = new THREE.Color(1, 1, 1);
 
 // ---------- Schattierungen ----------
+
+/** Was dicht vor der Kamera steht (Stämme, Zweige), löst sich in ein feines Raster auf, damit es den Blick nicht verstellt. */
+export const NAH_AUS: Zusatz = {
+  name: 'nahaus',
+  kopf: '',
+  farbe: /* glsl */ `
+  float nahA = smoothstep(1.3, 3.4, distance(vWelt, cameraPosition));
+  if (nahA < 0.999 && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) > nahA) discard;
+`,
+  uniforms: {},
+};
 
 export interface BodenOpt {
   /** eindeutiger Name, damit die Schattierung nur einmal übersetzt wird */
@@ -109,6 +153,8 @@ export function abstandKarte(von: [number, number], groesse: [number, number], w
 
 export const HIMMEL_FS = /* glsl */ `
 uniform float uZeit;
+uniform vec3 uRosa;
+uniform float uRosaKraft;
 varying vec3 vR;
 ${KOPF}
 void main() {
@@ -131,6 +177,8 @@ void main() {
   wolke += vec3(1.0, 0.55, 0.25) * pow(s, 5.0) * 0.9 * uGlobal;
   wolke = mix(wolke, uNebelFarbe, (1.0 - smoothstep(0.0, 0.3, r.y)) * 0.7);
   c = mix(c, wolke, decke * mix(0.85, 0.9, uGlobal));
+  // Wo eine Landschaft das möchte, liegt ein blasser Farbsaum über dem Horizont (am Spiegelsee rosa)
+  c = mix(c, uRosa, uRosaKraft * uGlobal * (1.0 - smoothstep(0.0, 0.2, r.y)) * smoothstep(-0.05, 0.02, r.y));
   gl_FragColor = vec4(c, 1.0);
   ${AUSGABE}
 }`;

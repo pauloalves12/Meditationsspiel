@@ -33,6 +33,10 @@ export interface Saetze {
   bereit: string;
   /** Hinweis, wenn man in diesem Gebiet ankommt */
   ankunft: string;
+  /** Hinweis beim Ankommen, wenn hier schon etwas erwacht ist */
+  ankunftWieder?: string;
+  /** Hinweis, wenn man zu Fuss aus der Nachbarlandschaft herüberkommt */
+  ankunftZuFuss?: string;
 }
 
 export interface StufenInhalt {
@@ -58,6 +62,8 @@ export interface StufenInhalt {
   /** Vier Lektionen: 0 nach der ersten Meditation, 2 nach der dritten, 1 und 3 aus Gesprächen. */
   lektionen: Lektion[];
   gespraeche: Gespraech[];
+  /** Zusatz zur Wahl «Mit offenen Augen», wenn es in dieser Landschaft dabei etwas Besonderes gibt */
+  offenHinweis?: string;
   fuellsaetze: string[];
   nachfrage: { frage: string; antworten: { text: string; erwiderung: string }[] };
   saetze: Saetze;

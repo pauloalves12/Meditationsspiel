@@ -22,6 +22,10 @@ const fs = require('fs');
   await bilder();
   await p.screenshot({ path: __dirname + '/bau-frei.png' });
   console.log('Sicht', JSON.stringify(await p.evaluate(() => window.__spiel.sicht)));
+  // Auch der Spiegelsee mit seiner Spiegelung muss in der Einzeldatei laufen
+  await p.evaluate(() => { window.__spiel.wechsle('spiegelsee'); window.__spiel.vor(3); });
+  await bilder();
+  await p.screenshot({ path: __dirname + '/bau-see.png' });
   console.log('Titel', await p.title());
   console.log([...new Set(errs)].slice(0, 10).join('\n') || 'keine Fehler');
   await b.close();

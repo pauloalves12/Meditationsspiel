@@ -5,13 +5,16 @@ const SCHICHT_TOENE = [293.66, 369.99, 440.0, 493.88, 587.33, 739.99, 880.0, 117
 /** Die Klanghölzer im Flüsterwald: fünf Töne ohne Halbtonschritte */
 const HOLZ_TOENE = [392.0, 440.0, 523.25, 587.33, 659.25];
 /** Welche Dinge zusätzlich zu ihrem Ton etwas Eigenes hören lassen */
-const WASSER = new Set(['bach', 'steg']);
+const WASSER = new Set(['bach', 'steg', 'wasser']);
 const VOEGEL = new Set(['hain', 'voegel']);
 
 export class Klang {
   private ctx: AudioContext | null = null;
   private master!: GainNode;
   private umgebung!: GainNode;
+  /** Wie stark der Wind gerade weht. Die Landschaft kann ihn abschwächen. */
+  private windStaerke!: GainNode;
+  private windZiel = 1;
   /** Die Spur der aktuellen Landschaft */
   private lage!: GainNode;
   private schichten = new Map<string, GainNode>();
@@ -45,7 +48,9 @@ export class Klang {
     tief.frequency.value = 420;
     const wg = ctx.createGain();
     wg.gain.value = 0.09;
-    wind.connect(tief).connect(wg).connect(this.umgebung);
+    this.windStaerke = ctx.createGain();
+    this.windStaerke.gain.value = this.windZiel;
+    wind.connect(tief).connect(wg).connect(this.windStaerke).connect(this.umgebung);
     this.lfo(0.07, 0.04, wg.gain);
     this.lfo(0.05, 160, tief.frequency);
 
@@ -85,6 +90,15 @@ export class Klang {
     this.quellen = [];
     this.lage = ctx.createGain();
     this.lage.connect(this.umgebung);
+    this.wind(1);
+  }
+
+  /** Der Wind wird stärker oder legt sich, langsam. */
+  wind(kraft: number): void {
+    if (Math.abs(kraft - this.windZiel) < 0.02) return;
+    this.windZiel = kraft;
+    if (!this.ctx) return;
+    this.windStaerke.gain.setTargetAtTime(kraft, this.ctx.currentTime, 2);
   }
 
   private rauschen(): AudioBufferSourceNode {
@@ -159,6 +173,22 @@ export class Klang {
     // Laub rauscht hoch oben in den Kronen
     if (id === 'kronen') this.rauschSchicht('bandpass', 2600, 0.45, 0.022, 0.11, sofort);
     if (id === 'klang') this.holz = true;
+    // Schilf raschelt fein und hoch
+    if (id === 'schilf') this.rauschSchicht('bandpass', 3800, 0.7, 0.012, 0.17, sofort);
+    // Der Spiegel klingt wie Glas, sehr leise und hoch
+    if (id === 'spiegel') {
+      for (const [f, laut] of [[1174.66, 0.006], [1760.0, 0.004], [2349.32, 0.0025]]) {
+        const m = ctx.createOscillator();
+        m.type = 'sine';
+        m.frequency.value = f;
+        const mg = ctx.createGain();
+        mg.gain.value = 0;
+        mg.gain.setTargetAtTime(laut, ctx.currentTime, sofort ? 0.5 : 4);
+        m.connect(mg).connect(this.lage);
+        m.start();
+        this.quellen.push(m, this.lfo(0.021 + f * 0.00002, laut * 0.9, mg.gain));
+      }
+    }
     // Der Mutterbaum trägt einen tiefen, warmen Grundton
     if (id === 'mutter') {
       for (const [f, laut] of [[73.42, 0.05], [110.0, 0.022], [146.83, 0.012]]) {
@@ -193,6 +223,59 @@ export class Klang {
       o.start(t);
       o.stop(t + dauer + 0.05);
     }
+  }
+
+  /** Ein Stein setzt sich: dumpfer, kurzer Schlag. i verändert die Tonhöhe ein wenig. */
+  stein(laut = 1, i = 0): void {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator();
+    o.type = 'sine';
+    const f = 120 + ((i * 37) % 5) * 9;
+    o.frequency.setValueAtTime(f * 1.6, t);
+    o.frequency.exponentialRampToValueAtTime(f, t + 0.08);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.09 * laut, t + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.45);
+    o.connect(g).connect(this.lage);
+    o.start(t);
+    o.stop(t + 0.5);
+    // Etwas Knirschen von Kies
+    const puffer = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.25), ctx.sampleRate);
+    const d = puffer.getChannelData(0);
+    for (let k = 0; k < d.length; k++) d[k] = (Math.random() * 2 - 1) * Math.pow(1 - k / d.length, 3);
+    const r = ctx.createBufferSource();
+    r.buffer = puffer;
+    const tief = ctx.createBiquadFilter();
+    tief.type = 'lowpass';
+    tief.frequency.value = 900;
+    const rg = ctx.createGain();
+    rg.gain.value = 0.05 * laut;
+    r.connect(tief).connect(rg).connect(this.lage);
+    r.start(t);
+  }
+
+  /** Eine Wolke löst sich auf: ein heller, weicher Doppelton. */
+  loesen(): void {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const grund = [1318.5, 1567.98, 1760][Math.floor(Math.random() * 3)];
+    [grund, grund * 1.5].forEach((f, i) => {
+      const o = ctx.createOscillator();
+      o.type = 'sine';
+      o.frequency.value = f;
+      const g = ctx.createGain();
+      const t0 = t + i * 0.18;
+      g.gain.setValueAtTime(0, t0);
+      g.gain.linearRampToValueAtTime(0.022, t0 + 0.25);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 2.8);
+      o.connect(g).connect(this.master);
+      o.start(t0);
+      o.stop(t0 + 3);
+    });
   }
 
   /** Während der Meditation tritt die Umgebung zurück. */

@@ -26,6 +26,20 @@ export interface Stimmung {
 
 const misch = (a: [number, number], t: number): number => a[0] + (a[1] - a[0]) * t;
 
+/** Ein Berg in der Ferne: Ort, Breite und Höhe */
+export type Berg = [number, number, number, number];
+
+/** Die Sonne steht in allen Landschaften gleich, wenn eine Landschaft nichts anderes wünscht. */
+const SONNE = new THREE.Vector3(0.42, 0.6, -0.68).normalize();
+
+/** Ein Übergang zu einer anderen Landschaft, zu Fuss: Wer hier steht, kann hinübergehen. */
+export interface Uebergang {
+  x: number;
+  z: number;
+  ziel: string;
+  text: string;
+}
+
 export abstract class Grundwelt {
   scene = new THREE.Scene();
   /** Alles, worauf man tippen kann, um dorthin zu gehen */
@@ -47,6 +61,10 @@ export abstract class Grundwelt {
   ankunft = { x: 0, z: 0, dreh: 0, blick: 0 };
   /** Kamera hinter dem Startbildschirm. schwenk = wie weit sie langsam hin und her gleitet */
   startBlick = { ort: new THREE.Vector3(0, 9, 47), blick: new THREE.Vector3(0, 3, 10), schwenk: 4 };
+  /** Wege zu Fuss in andere Landschaften */
+  uebergaenge: Uebergang[] = [];
+  /** Wie stark der Wind zu hören ist (1 = wie immer) */
+  windKraft = 1;
 
   protected wachZiel: Record<string, number> = {};
   /** Zielwerte der Flecken: [Radius, Stärke] */
@@ -133,6 +151,22 @@ export abstract class Grundwelt {
   /** Leuchtende Spur, wo die Figur gegangen ist (nur wo die Landschaft das kennt) */
   fussspur(_x: number, _z: number, _dreh: number): void {}
 
+  /** Die Figur der Landschaft nach n Gesprächen. weich = sie geht oder wandelt sich sichtbar. */
+  setzeBegegnung(_n: number, _fertig: boolean, _weich = false): void {}
+
+  /** Wo man ankommt, wenn man aus der Landschaft mit dieser id kommt. null = am üblichen Ort. */
+  ankunftVon(_id: string): { x: number; z: number; dreh: number; blick: number } | null {
+    return null;
+  }
+
+  /**
+   * Kamera beim Meditieren an diesem Ort. ziel = wohin sie über die Figur hinweg schaut (null = wie die Kamera gerade steht),
+   * abstand und hoehe = wo sie steht, blick = auf welche Höhe über der Figur sie schaut.
+   */
+  meditationsBlick(_x: number, _z: number): { ziel: [number, number] | null; abstand: number; hoehe: number; blick: number } {
+    return { ziel: null, abstand: 9.5, hoehe: 4.4, blick: 1.1 };
+  }
+
   /** Dieselbe Rechnung wie in der Schattierung, für Dinge, die im Code gesteuert werden. */
   wachAn(x: number, z: number): number {
     const g = u.uGlobal.value;
@@ -174,7 +208,8 @@ export abstract class Grundwelt {
 
   // ---------- Aufbau ----------
 
-  protected baueLicht(mitte: THREE.Vector3): void {
+  protected baueLicht(mitte: THREE.Vector3, sonne = SONNE): void {
+    u.uSonne.value.copy(sonne).normalize();
     this.sonne = new THREE.DirectionalLight(0xffffff, 1);
     this.sonne.position.copy(mitte).addScaledVector(u.uSonne.value, 130);
     this.sonne.target.position.copy(mitte);
@@ -201,8 +236,12 @@ export abstract class Grundwelt {
     if (this.gras) this.gras.count = Math.floor(this.grasVoll * [0.45, 0.75, 1][stufe]);
   }
 
+  /** Farbsaum über dem Horizont, wenn die Landschaft erwacht ist */
+  protected himmelRosa = { uRosa: { value: new THREE.Color() }, uRosaKraft: { value: 0 } };
+
   protected baueHimmel(): void {
     const m = eigenMaterial({
+      uniforms: this.himmelRosa,
       vertexShader: `varying vec3 vR; void main() { vR = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
       fragmentShader: HIMMEL_FS,
       side: THREE.BackSide,
@@ -329,8 +368,11 @@ export abstract class Grundwelt {
     }
   }
 
-  /** Berge rundum. dx und dz verschieben sie, damit von jeder Landschaft aus dieselben Berge stehen. */
-  protected baueBerge(dx: number, dz: number): void {
+  /**
+   * Berge rundum. dx und dz verschieben sie, damit von jeder Landschaft aus dieselben Berge stehen.
+   * Eine Landschaft kann eigene Berge angeben (der erste ist der Gipfel) und sie tiefer fussen lassen.
+   */
+  protected baueBerge(dx: number, dz: number, eigene?: Berg[], fuss = -8): void {
     const c = this.farbe;
     // Berge rund um das Tal. Der höchste im Norden ist der Gipfel, das ferne Ziel der Reise.
     const berg = (x: number, z: number, breit: number, hoch: number, saat: number, gipfel: boolean) => {
@@ -344,24 +386,24 @@ export abstract class Grundwelt {
       }
       const g = zittere(roh.toNonIndexed(), breit * 0.045, saat);
       const gp = g.attributes.position, gf = new Float32Array(gp.count * 3);
-      const fuss = F('#3d5547'), stein = F('#667089'), schnee = F('#f6f1e8');
+      const unten = F('#3d5547'), stein = F('#667089'), schnee = F('#f6f1e8');
       for (let i = 0; i < gp.count; i++) {
         const t = gp.getY(i) / hoch + 0.5, n = hash2(Math.round(gp.getX(i)) * 0.37 + saat, Math.round(gp.getZ(i)) * 0.37);
-        c.copy(fuss).lerp(stein, glatt(0.12, 0.34, t + (n - 0.5) * 0.12));
+        c.copy(unten).lerp(stein, glatt(0.12, 0.34, t + (n - 0.5) * 0.12));
         c.lerp(schnee, glatt(0.5, 0.66, t + (n - 0.5) * 0.2));
         gf.set([c.r, c.g, c.b], i * 3);
       }
       g.setAttribute('color', new THREE.BufferAttribute(gf, 3));
       const m = new THREE.Mesh(g, wachMaterial({ vertexColors: true, kantig: true, immer: 1, nebel: gipfel ? 0.42 : 0.62, nebelSchlaf: gipfel ? 0.2 : 1 }));
-      m.position.set(x, hoch / 2 - 8, z);
+      m.position.set(x, hoch / 2 + fuss, z);
       this.scene.add(m);
       if (gipfel) {
         this.gipfelGlanz = this.glanz('#ffdc9c', 150, 1.2);
-        this.gipfelGlanz.position.set(x, hoch - 14, z + 4);
+        this.gipfelGlanz.position.set(x, hoch - 6 + fuss, z + 4);
         this.scene.add(this.gipfelGlanz);
       }
     };
-    const berge: [number, number, number, number][] = [
+    const berge: Berg[] = eigene ?? [
       [26, -430, 165, 200], [-170, -350, 150, 150], [215, -360, 160, 165], [-300, -250, 150, 150], [330, -230, 150, 160],
       [-350, -80, 160, 185], [360, -60, 160, 195], [-340, 100, 150, 180], [345, 120, 150, 175],
       [-230, 260, 160, 180], [240, 270, 155, 170], [-70, 340, 160, 185], [90, 345, 160, 190],

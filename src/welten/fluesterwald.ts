@@ -8,12 +8,12 @@
 
 import * as THREE from 'three';
 import { FLUESTERWALD } from '../stufen/fluesterwald';
-import { u, wachMaterial, eigenMaterial, eigen, KOPF, AUSGABE, type Zusatz } from '../material';
+import { u, wachMaterial, eigenMaterial, eigen, KOPF, AUSGABE } from '../material';
 import { zufall, glatt, misch, klemme, hash2, rausch, fbm, faerbe, verlauf, decke, zittere, verbinde, drehkoerper, dreheZu } from '../geo';
 import { baueFaehrfrau, baueBoot, baueHolzsammler, type Boot, type Figur, type Sammler } from '../figuren';
 import { Grundwelt, type Stimmung } from '../grundwelt';
 import {
-  WASSER_Y, kurve, abstandLinie, F, glsl, bodenZusatz, abstandKarte, seeFS, WELT_VS, BACH_FS,
+  WASSER_Y, kurve, abstandLinie, F, glsl, bodenZusatz, abstandKarte, seeFS, WELT_VS, BACH_FS, NAH_AUS, aufStrecke, laenge,
   nadelbaum, fels, grasbueschel, type BodenOpt, type Platz,
 } from '../bausteine';
 import { hoehe as talHoehe } from './nebeltal';
@@ -103,21 +103,6 @@ WS.yB = hoehe(WS.bx, WS.bz);
 /** Höhe des Wurzelstegs an der Stelle s (0 bis L) */
 const stegY = (s: number): number => misch(WS.yA, WS.yB, klemme(s / WS.L, 0, 1)) + 0.28 * Math.sin(Math.PI * klemme(s / WS.L, 0, 1)) + 0.12;
 
-/** Ort auf einem Weg aus Strecken, t von 0 bis 1 nach der Länge gemessen. */
-function aufStrecke(weg: number[][], t: number): { x: number; z: number; dreh: number } {
-  const laengen = weg.slice(1).map((p, i) => Math.hypot(p[0] - weg[i][0], p[1] - weg[i][1]));
-  let rest = klemme(t, 0, 1) * laengen.reduce((a, b) => a + b, 0);
-  for (let i = 0; i < laengen.length; i++) {
-    if (rest <= laengen[i] || i === laengen.length - 1) {
-      const a = weg[i], b = weg[i + 1], k = laengen[i] > 1e-6 ? Math.min(1, rest / laengen[i]) : 1;
-      return { x: misch(a[0], b[0], k), z: misch(a[1], b[1], k), dreh: Math.atan2(b[0] - a[0], b[1] - a[1]) };
-    }
-    rest -= laengen[i];
-  }
-  return { x: weg[0][0], z: weg[0][1], dreh: 0 };
-}
-const laenge = (weg: number[][]): number => weg.slice(1).reduce((a, p, i) => a + Math.hypot(p[0] - weg[i][0], p[1] - weg[i][1]), 0);
-
 /** Wo auf dem Aufstieg (in Metern) ein Punkt liegt, und wie weit er seitlich davon ist */
 function aufAufstieg(x: number, z: number): { s: number; d: number } {
   let best = Infinity, bs = 0, weg = 0;
@@ -195,17 +180,6 @@ const BODEN: BodenOpt = {
     diffuseColor.rgb *= 1.0 - zweig * 0.35;`,
 };
 const SEE_FS = seeFS({ tiefeVon: [-96, 20], tiefeGroesse: 192, ufer: 124, richtung: 1, gegenUfer: 34, gegenHoehe: 19 });
-
-/** Stämme dicht vor der Kamera lösen sich in ein feines Raster auf, damit sie den Blick nicht verstellen. */
-const NAH_AUS: Zusatz = {
-  name: 'nahaus',
-  kopf: '',
-  farbe: /* glsl */ `
-  float nahA = smoothstep(1.3, 3.4, distance(vWelt, cameraPosition));
-  if (nahA < 0.999 && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) > nahA) discard;
-`,
-  uniforms: {},
-};
 
 /** Ein Lichtband, das an einem Körper entlangläuft: von oben (Krone) nach unten (Wurzeln). Additiv. */
 const BAND_VS = /* glsl */ `
@@ -415,6 +389,10 @@ export class Fluesterwald extends Grundwelt {
   gelaende!: THREE.Mesh;
   /** Der Weg die Stufen hinauf, vom Fuss des Hangs bis oben */
   aufstiegWeg: number[][] = [AUF[0], ...AUF.slice(1), OBEN];
+  /** Der Hang steigt nach Norden an. Die Kamera beim Aufstieg ist darauf ausgerichtet. */
+  aufstiegDreh = 0;
+  /** Wann die beiden losgehen und wann sie oben sind (Sekunden nach Beginn) */
+  aufstiegZeit = { los: 8.6, oben: 17.5 };
 
   private formen: { geo: THREE.BufferGeometry; stamm: number; krone: number }[] = [];
   private baeume: Baum[] = [];
@@ -474,6 +452,7 @@ export class Fluesterwald extends Grundwelt {
     super(mobil, WECKBAR, ORTE, STIMMUNG);
     this.ankunft = { x: -0.1, z: 40.5, dreh: Math.PI, blick: 0 };
     this.startBlick = { ort: new THREE.Vector3(2.5, 5.4, 57), blick: new THREE.Vector3(0, 5.2, 18), schwenk: 3 };
+    this.uebergaenge = [{ x: OBEN[0], z: OBEN[1], ziel: 'spiegelsee', text: 'Hinauf zum Spiegelsee' }];
     this.kameraRand = 0.5;
     this.schwadenRest = 0;
     this.baueLicht(MITTE);
@@ -1352,6 +1331,17 @@ export class Fluesterwald extends Grundwelt {
     } else if (n >= 4) this.stelleSammler(SAMMLER_FUSS, -2.4);
     else this.stelleSammler(SAMMLER_ORT, -1.9);
     if (!weich) s.springe();
+  }
+
+  setzeBegegnung(n: number, fertig: boolean, weich = false): void {
+    this.setzeSammler(n, fertig, weich);
+  }
+
+  /** Wer vom Spiegelsee herunterkommt, steht oben auf den Stufen und schaut hinab in den Wald. */
+  ankunftVon(id: string): { x: number; z: number; dreh: number; blick: number } | null {
+    if (id !== 'spiegelsee') return null;
+    const p = aufStrecke(AUF, 0.8);
+    return { x: p.x, z: p.z, dreh: p.dreh + Math.PI, blick: p.dreh };
   }
 
   private legeStufen(n: number): void {

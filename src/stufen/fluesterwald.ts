@@ -197,16 +197,18 @@ export const FLUESTERWALD: StufenInhalt = {
     nochNichtWach: 'Der Wald ist noch nicht ganz wach. Wenn er überall flüstert, zeige ich dir den Weg hinauf.',
     bereit: 'Ich warte unten am Hang. Wecke den Weg, dann lege ich die Stufen.',
     ankunft: 'Die Fähre legt am Ufer des Flüsterwalds an. Grau und still stehen die Stämme vor dir.',
+    ankunftWieder: 'Die Fähre legt am Ufer des Flüsterwalds an. Der Wald empfängt dich mit seinen Geräuschen.',
+    ankunftZuFuss: 'Du steigst die Stufen hinab. Unter dir liegt der Flüsterwald.',
   },
 
   abschluss: {
     titel: 'Der Wald flüstert wieder',
     text: (minuten) =>
       `Du hast den Flüsterwald geweckt, ${minuten} Minuten lang, von der Krone bis zur Wurzel. Der Holzsammler hat sein Bündel abgesetzt und aus seinem Holz die Stufen zum Spiegelsee gelegt.`,
-    wandel: 'Bisher hast du gelauscht. Jetzt beginnst du zu betrachten: Dein Licht ist wieder gewachsen.',
-    fein: 'Der Spiegelsee folgt in der nächsten Etappe. Bis dahin bleibt der Wald offen, und über die Wegkarte im Wegbuch erreichst du auch das Nebeltal.',
-    knopf: 'Zurück in den Wald',
-    danach: 'Der Spiegelsee ist noch nicht so weit. Bis dahin bleibt der Wald offen. Setz dich, wann immer du magst.',
+    wandel: 'Bisher hast du gelauscht. Jetzt beginnst du zu betrachten: Von nun an trägst du eine Laterne.',
+    fein: 'Oben wartet der Spiegelsee. Der Wald bleibt offen: Die Stufen führen jederzeit hinunter, und über die Wegkarte im Wegbuch erreichst du auch das Nebeltal.',
+    knopf: 'Hinauf zum Spiegelsee',
+    danach: 'Die Stufen liegen fest. Oben wartet der Spiegelsee. Geh hinauf, wann immer du magst, und komm herunter, wenn dir nach Wald ist.',
   },
 };
 

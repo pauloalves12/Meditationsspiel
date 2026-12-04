@@ -1,4 +1,4 @@
-// Die Wanderfigur, die Fährfrau, die Fähre und der Holzsammler.
+// Die Wanderfigur, die Fährfrau, die Fähre, der Holzsammler und der Wolkenzähler.
 // Die Figuren haben ein Gesicht, Arme und Beine. Hände und Füsse bekommen ein Ziel, Ellbogen und Knie
 // finden ihren Platz selbst. So lassen sich Stehen, Gehen und Sitzen weich ineinander überführen.
 // Beide Figuren tragen immer Farbe, auch wenn das Tal um sie herum noch schläft.
@@ -212,6 +212,8 @@ export interface Wanderfigur {
   funkeOrt: THREE.Vector3;
   /** weich = true lässt die Farbe langsam in den Stoff ziehen, statt sie sofort zu setzen */
   setzeRang(fertig: boolean, weich?: boolean): void;
+  /** Die Laterne am Gürtel: 0 = keine, 1 = brennt, 2 = brennt hell */
+  setzeLaterne(stufe: number): void;
   /** sitz: 0 = steht, 1 = sitzt. bank: 0 = im Schneidersitz am Boden, 1 = auf einer Bank mit den Füssen am Boden */
   takt(dt: number, zeit: number, geht: boolean, schritt: number, sitz: number, funke: number, bank?: number, schein?: number): void;
 }
@@ -316,6 +318,33 @@ export function baueWanderfigur(schein: THREE.Texture): Wanderfigur {
   licht.add(kern, funke);
   gruppe.add(licht);
 
+  // Die Laterne: Ab dem Spiegelsee hängt sie am Gürtel. Ihr Ursprung ist der Haken, an dem sie schwingt.
+  // Im Schneidersitz steht sie neben der Figur am Boden.
+  const laterne = new THREE.Group();
+  const eisen = '#3d3532';
+  const stangen = [0, 1, 2, 3].map((k) => {
+    const w = (k / 4) * Math.PI * 2 + Math.PI / 4;
+    return faerbe(new THREE.CylinderGeometry(0.0055, 0.0055, 0.12, 4).translate(Math.cos(w) * 0.05, -0.132, Math.sin(w) * 0.05), eisen);
+  });
+  const gestell = new THREE.Mesh(
+    verbinde([
+      faerbe(new THREE.CylinderGeometry(0.058, 0.062, 0.02, 10).translate(0, -0.2, 0), eisen),
+      verlauf(new THREE.ConeGeometry(0.066, 0.06, 10).translate(0, -0.042, 0), eisen, '#5a504a'),
+      faerbe(new THREE.TorusGeometry(0.026, 0.006, 5, 12).translate(0, -0.002, 0), '#5a504a'),
+      ...stangen,
+    ]),
+    bunt,
+  );
+  const glasMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 1.45, 0.65) });
+  const glas = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.048, 0.112, 10).translate(0, -0.132, 0), glasMat);
+  const laternenSchein = new THREE.Sprite(new THREE.SpriteMaterial({ map: schein, color: '#ffb35c', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+  laternenSchein.position.y = -0.13;
+  laterne.add(gestell, glas, laternenSchein);
+  laterne.visible = false;
+  gestell.castShadow = true;
+  gruppe.add(laterne);
+  let laternenKraft = 0;
+
   const funkeOrt = new THREE.Vector3();
   const stoffZiel = new THREE.Color('#9c9eab');
   const wurzel = new THREE.Vector3(), ziel = new THREE.Vector3(), zielSitz = new THREE.Vector3(), pol = new THREE.Vector3(), polSitz = new THREE.Vector3();
@@ -330,6 +359,11 @@ export function baueWanderfigur(schein: THREE.Texture): Wanderfigur {
         stoff.color.copy(stoffZiel);
         stoffInnen.color.copy(stoffZiel);
       }
+    },
+    setzeLaterne(stufe) {
+      laterne.visible = stufe > 0;
+      laternenKraft = stufe;
+      glasMat.color.setRGB(1, 0.66, 0.3).multiplyScalar(stufe >= 2 ? 3.3 : 2.2);
     },
     takt(dt, zeit, geht, schritt, sitz, groesse, bank = 0, scheinKraft = 1) {
       funke.material.opacity = 0.85 * scheinKraft;
@@ -392,6 +426,17 @@ export function baueWanderfigur(schein: THREE.Texture): Wanderfigur {
       );
       funke.scale.setScalar(groesse);
       kern.scale.setScalar(0.7 + groesse * 0.22);
+
+      // Die Laterne schwingt beim Gehen am Gürtel und flackert ein wenig
+      if (laterne.visible) {
+        const amBoden = kreuz;
+        const schwing = (Math.sin(ph + 0.7) * 0.34 * gang + Math.sin(zeit * 1.3) * 0.04) * (1 - amBoden);
+        laterne.position.set(misch(-0.37, -0.46, amBoden), misch(P + 0.17, 0.2, amBoden), misch(0.05, 0.3, amBoden));
+        laterne.rotation.set(schwing, 0, Math.sin(ph) * 0.1 * gang * (1 - amBoden));
+        const flackern = 0.9 + 0.1 * Math.sin(zeit * 9.1) * Math.sin(zeit * 5.3 + 1);
+        laternenSchein.material.opacity = (laternenKraft >= 2 ? 0.75 : 0.5) * flackern * scheinKraft;
+        laternenSchein.scale.setScalar(laternenKraft >= 2 ? 1.25 : 0.85);
+      }
       gruppe.updateMatrixWorld();
       licht.getWorldPosition(funkeOrt);
     },
@@ -857,4 +902,199 @@ export function baueHolzsammler(): Sammler {
     },
   };
   return sammler;
+}
+
+// ---------- Der Wolkenzähler ----------
+// Ein langer, hagerer Mann im pflaumenfarbenen Mantel, mit runder Brille und zerzaustem grauem Haar.
+// Links hält er ein dickes Buch, rechts einen Stift. Er schaut hinauf, schreibt, schaut wieder hinauf.
+// Mit jedem Gespräch wird er ruhiger. Zum Schluss hat er das Buch nicht mehr bei sich und schaut nur noch.
+
+export interface Zaehler {
+  gruppe: THREE.Group;
+  /** 0 = zählt hastig, 0.5 = ruhiger, 1 = schaut nur noch hinauf, ohne Buch */
+  ruhe: number;
+  /** Übernimmt die Ruhe sofort, ohne Übergang */
+  springe(): void;
+  takt(dt: number, zeit: number, geht: boolean, schritt: number): void;
+}
+
+/** Ein zugeklapptes Buch mit rotem Einband, flach liegend. Auch für das Buch, das er auf dem Stein zurücklässt. */
+export function buchZu(): THREE.BufferGeometry {
+  return verbinde([
+    faerbe(new THREE.BoxGeometry(0.19, 0.075, 0.25), '#7c2f2b'),
+    faerbe(new THREE.BoxGeometry(0.176, 0.06, 0.244).translate(0.012, 0, 0), '#efe5cc'),
+    faerbe(new THREE.BoxGeometry(0.012, 0.08, 0.252).translate(-0.095, 0, 0), '#5e2220'),
+    faerbe(new THREE.BoxGeometry(0.03, 0.077, 0.02).translate(0.03, 0, 0.12), '#d8b04a'),
+  ]);
+}
+
+export function baueWolkenzaehler(): Zaehler {
+  const gruppe = new THREE.Group();
+  const leib = new THREE.Group();
+  const rumpf = new THREE.Group();
+  gruppe.add(leib);
+  leib.add(rumpf);
+
+  const bunt = wachMaterial({ vertexColors: true, immer: 1 });
+  const buntBeide = wachMaterial({ vertexColors: true, immer: 1, side: THREE.DoubleSide });
+  const HAUT_Z = '#efcaa8', MANTEL = '#5d4a78', MANTEL_DUNKEL = '#45375c', MANTEL_HELL = '#7b67a1', HOSE = '#3b3947', SCHAL = '#e0b54a', HAAR_Z = '#cfccd4';
+
+  // --- Mantel (Masse vom Becken aus): lang und schmal, mit hochgeschlagenem Kragen und einem langen Schal ---
+  const mantel = new THREE.Mesh(
+    verbinde([
+      verlauf(falten(drehkoerper([[0.255, 0], [0.262, 0.03], [0.24, 0.25], [0.215, 0.5], [0.205, 0.58]], 26), 0.45, 0.06, 6).translate(0, -0.56, 0), MANTEL_DUNKEL, MANTEL),
+      verlauf(drehkoerper([[0.205, 0.0], [0.218, 0.14], [0.21, 0.27], [0.165, 0.37], [0.1, 0.42], [0, 0.43]], 24).translate(0, 0.02, 0), MANTEL, MANTEL_HELL),
+      ...[0.06, 0.16, 0.26].map((y) => kugel(0.017, '#e3d6b0').translate(0, y, 0.214)),
+      verlauf(new THREE.CylinderGeometry(0.112, 0.15, 0.13, 18, 1, true).translate(0, 0.43, 0), MANTEL, MANTEL_HELL),
+      faerbe(new THREE.BoxGeometry(0.09, 0.075, 0.02).translate(-0.14, -0.13, 0.205), MANTEL_DUNKEL),
+      faerbe(new THREE.BoxGeometry(0.09, 0.075, 0.02).translate(0.14, -0.13, 0.205), MANTEL_DUNKEL),
+      faerbe(new THREE.TorusGeometry(0.108, 0.04, 8, 20).rotateX(Math.PI / 2).translate(0, 0.41, 0.012), SCHAL),
+      verlauf(new THREE.BoxGeometry(0.072, 0.44, 0.024).rotateX(-0.09).rotateZ(0.05).translate(0.075, 0.2, 0.245), '#b98f2c', SCHAL),
+      faerbe(new THREE.BoxGeometry(0.074, 0.03, 0.026).rotateX(-0.09).rotateZ(0.05).translate(0.064, 0.0, 0.265), '#c9483c'),
+    ]),
+    buntBeide,
+  );
+  rumpf.add(mantel);
+
+  // --- Kopf: schmal, mit langer Nase, runder Brille und zerzaustem Haar ---
+  const R = 0.165;
+  const kopfG = new THREE.Group();
+  kopfG.position.y = 0.6;
+  rumpf.add(kopfG);
+  const weit = 0.36, hoch = 0.05;
+  const { kopf, augen } = baueKopf(R, bunt, { haut: HAUT_Z, auge: 0.15, weit, hoch, wange: '#eba796' });
+  const brille: THREE.BufferGeometry[] = [];
+  for (const sx of [-1, 1]) {
+    const ort = new THREE.Vector3(Math.sin(sx * weit) * Math.cos(hoch), Math.sin(hoch), Math.cos(sx * weit) * Math.cos(hoch));
+    brille.push(faerbe(new THREE.TorusGeometry(0.047, 0.0075, 6, 20).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(VORN, ort)).translate(ort.x * R * 1.08, ort.y * R * 1.08, ort.z * R * 1.08), '#2f2a2c'));
+    // Bügel zum Ohr
+    brille.push(faerbe(new THREE.BoxGeometry(0.006, 0.006, 0.15).translate(sx * R * 0.93, ort.y * R * 1.04, 0.02), '#2f2a2c'));
+  }
+  brille.push(faerbe(new THREE.BoxGeometry(0.05, 0.007, 0.007).translate(0, Math.sin(hoch) * R * 1.07 + 0.008, R * 1.07), '#2f2a2c'));
+  const haar: THREE.BufferGeometry[] = [faerbe(schale(R * 1.05, 1.25, 0.62).translate(0, 0.0, -0.012), HAAR_Z)];
+  // Büschel, die in alle Richtungen abstehen
+  for (let k = 0; k < 11; k++) {
+    const w = Math.PI + (k / 10 - 0.5) * 3.6, h = 0.55 + 0.35 * Math.sin(k * 2.3);
+    const g = kugel(0.042, k % 3 ? HAAR_Z : '#e4e2e8', 0.55, 1.6, 0.55);
+    g.rotateZ(Math.sin(k * 1.7) * 0.9).rotateX(-0.5 - 0.3 * Math.cos(k));
+    haar.push(aufKopf(g, R * 1.02, w, h));
+  }
+  kopfG.add(
+    new THREE.Mesh(
+      verbinde([
+        kopf,
+        aufKopf(kugel(R * 0.105, '#e2b592', 0.75, 0.85, 1.8), R * 0.96, 0, -0.08),
+        aufKopf(faerbe(new THREE.BoxGeometry(0.045, 0.008, 0.008), '#a9a5ae').rotateZ(-0.25), R * 1.0, -0.36, 0.32),
+        aufKopf(faerbe(new THREE.BoxGeometry(0.045, 0.008, 0.008), '#a9a5ae').rotateZ(0.25), R * 1.0, 0.36, 0.32),
+        ...haar,
+        ...brille,
+      ]),
+      bunt,
+    ),
+    ...augen,
+  );
+  kopfG.scale.set(1, 1.07, 1);
+
+  // --- Das offene Buch: zwei Hälften in flachem V, der Einband rot. Es liegt in der linken Hand. ---
+  const buchG = new THREE.Group();
+  const haelfte = (seite: number) =>
+    verbinde([
+      faerbe(new THREE.BoxGeometry(0.15, 0.012, 0.22).translate(seite * 0.077, -0.016, 0), '#7c2f2b'),
+      verlauf(new THREE.BoxGeometry(0.142, 0.026, 0.21).translate(seite * 0.073, 0.003, 0), '#d9cfb6', '#f4ecd7'),
+      // Zeilen auf der Seite
+      ...[-0.06, -0.03, 0, 0.03, 0.06].map((z) => faerbe(new THREE.BoxGeometry(0.1, 0.002, 0.006).translate(seite * 0.075, 0.017, z), '#8c8494')),
+    ]).rotateZ(-seite * 0.16);
+  buchG.add(new THREE.Mesh(verbinde([haelfte(-1), haelfte(1)]), bunt));
+  buchG.position.set(-0.02, 0.2, 0.32);
+  buchG.rotation.set(-0.72, 0.12, 0.05);
+  rumpf.add(buchG);
+  // Der Stift
+  const stift = new THREE.Mesh(
+    verbinde([
+      faerbe(new THREE.CylinderGeometry(0.007, 0.007, 0.12, 6).translate(0, 0.06, 0), '#e8c34a'),
+      faerbe(new THREE.ConeGeometry(0.007, 0.022, 6).rotateX(Math.PI).translate(0, -0.011, 0), '#e7c9a0'),
+    ]),
+    bunt,
+  );
+  rumpf.add(stift);
+
+  // --- Arme, Hände, lange Beine, Schuhe ---
+  const A1 = 0.3, A2 = 0.29, B1 = 0.5, B2 = 0.49;
+  const arme = [0, 1].map(() => new Glied(rumpf, A1, A2, abschnitt(0.064, 0.058, A1, MANTEL_HELL, MANTEL), abschnitt(0.056, 0.064, A2, MANTEL, MANTEL_HELL), bunt));
+  const haende = [0, 1].map(() => new THREE.Mesh(kugel(0.05, HAUT_Z, 0.9, 1.15, 0.8), bunt));
+  rumpf.add(...haende);
+  const beine = [0, 1].map(() => new Glied(leib, B1, B2, abschnitt(0.075, 0.062, B1, HOSE, '#35333f'), abschnitt(0.06, 0.052, B2, '#35333f', '#2f2d38'), bunt));
+  const schuhGeo = verbinde([
+    verlauf(new THREE.SphereGeometry(1, 14, 10).scale(0.07, 0.055, 0.15).translate(0, -0.03, 0.06), '#2b2420', '#4b3a30'),
+    faerbe(new THREE.CylinderGeometry(0.058, 0.055, 0.06, 12), '#4b3a30'),
+  ]);
+  const schuhe = [0, 1].map(() => new THREE.Mesh(schuhGeo, bunt));
+  leib.add(...schuhe);
+
+  schatten(leib);
+
+  const wurzel = new THREE.Vector3(), ziel = new THREE.Vector3(), pol = new THREE.Vector3(), hinten = new THREE.Vector3(), hand = new THREE.Vector3();
+  let gang = 0, lid = 0, ruh = 0;
+
+  const z: Zaehler = {
+    gruppe,
+    ruhe: 0,
+    springe() {
+      ruh = z.ruhe;
+    },
+    takt(dt, zeit, geht, schritt) {
+      gang += ((geht ? 1 : 0) - gang) * Math.min(1, dt * 6);
+      ruh += (z.ruhe - ruh) * Math.min(1, dt * 0.8);
+      const buch = 1 - glatt(0.82, 0.97, ruh);
+      buchG.visible = stift.visible = buch > 0.5;
+
+      // Hinauf zum Himmel, hinunter ins Buch: am Anfang hastig, später langsam, zum Schluss nur noch hinauf
+      const tempo = misch(0.55, 0.17, ruh), zyk = (zeit * tempo) % 1, anteil = misch(0.38, 0.68, ruh);
+      let oben = glatt(0, 0.09, zyk) * (1 - glatt(anteil, anteil + 0.09, zyk));
+      oben = misch(oben, 1, 1 - buch);
+      const schreibt = (1 - oben) * buch * (1 - gang);
+
+      const ph = schritt * 1.15;
+      const P = 1.0 + Math.cos(ph * 2) * 0.018 * gang;
+      rumpf.position.y = P;
+      rumpf.rotation.set(0.05 * gang + 0.07 * (1 - oben) * buch - 0.05 * oben * (1 - gang), Math.sin(ph) * 0.06 * gang, Math.sin(zeit * 0.5) * 0.012);
+      const atem = Math.sin(zeit * misch(2.1, 1.1, ruh)) * 0.008;
+      mantel.scale.set(1 + atem, 1, 1 + atem);
+
+      for (let i = 0; i < 2; i++) {
+        const sx = i ? 1 : -1, p = ph + i * Math.PI;
+        const heb = Math.max(0, Math.sin(p)) * gang;
+        wurzel.set(sx * 0.1, P - 0.04, 0);
+        ziel.set(sx * 0.11, 0.075 + heb * 0.14, 0.03 - Math.cos(p) * 0.25 * gang);
+        pol.set(sx * 0.08, 0.1, 1);
+        beine[i].setze(wurzel, ziel, pol);
+        beine[i].ende(schuhe[i].position);
+        schuhe[i].rotation.set(heb * 0.5, sx * 0.06, 0);
+
+        // Arme: links trägt er das Buch, rechts schreibt er. Ohne Buch liegen die Hände auf dem Rücken.
+        wurzel.set(sx * 0.215, 0.39, 0);
+        hinten.set(sx * 0.07, -0.02, -0.21);
+        if (i === 0) ziel.set(-0.11, 0.155, 0.3);
+        else ziel.set(0.045 + Math.sin(zeit * 11) * 0.028 * schreibt + 0.05 * (1 - schreibt), 0.215 + Math.sin(zeit * 7.3) * 0.008 * schreibt - 0.05 * (1 - schreibt), 0.315);
+        ziel.lerp(hinten, 1 - buch);
+        hand.set(sx * 0.29, -0.2, 0.04 + Math.cos(p) * 0.17);
+        ziel.lerp(hand, gang * (1 - buch));
+        pol.set(sx * 0.6, -0.5, -0.6);
+        if (buch < 0.5) pol.set(sx * 0.8, 0.1, 0.3);
+        arme[i].setze(wurzel, ziel, pol);
+        arme[i].ende(haende[i].position, 0.045);
+      }
+      // Der Stift steckt in der rechten Hand und zeigt aufs Papier
+      stift.position.copy(haende[1].position);
+      stift.rotation.set(-0.5, 0, -0.35);
+
+      // Kopf: Beim Schreiben schaut er ins Buch, sonst hinauf und sucht den Himmel ab
+      const suchen = oben * Math.sin(zeit * misch(1.9, 0.22, ruh)) * misch(0.45, 0.28, ruh);
+      kopfG.rotation.set(misch(misch(0.42, -0.62 + 0.18 * ruh, oben), 0.06, gang), suchen * (1 - gang), Math.sin(zeit * 0.4) * 0.04);
+      const blinzeln = (zeit * 0.25 + 0.4) % 1 < 0.03;
+      lid += ((blinzeln ? 1 : 0) - lid) * Math.min(1, dt * 30);
+      for (const a of augen) a.scale.y = misch(1, 0.09, lid);
+    },
+  };
+  return z;
 }

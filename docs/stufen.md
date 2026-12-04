@@ -65,7 +65,7 @@ Die Fährfrau bleibt am Anlegesteg und bringt einen auf Wunsch jederzeit ins Neb
 
 ### Abschluss
 
-Der Holzsammler setzt das Bündel ab und legt die Äste als Stufen den Hang hinauf. Man steigt gemeinsam hoch. Oben sieht man durch die Stämme zurück auf den Wald, den See und das Nebeltal, alle erwacht. Abschlusskarte, danach steht der Holzsammler ohne Bündel an der Lichtung.
+Der Holzsammler setzt das Bündel ab und legt die Äste als Stufen den Hang hinauf. Man steigt gemeinsam hoch. Oben sieht man durch die Stämme zurück auf den Wald, den See und das Nebeltal, alle erwacht. Beim Gong oben leuchtet zum ersten Mal die Laterne der Wanderfigur auf. Der Knopf der Abschlusskarte führt hinauf zum Spiegelsee. Der Holzsammler steht danach ohne Bündel an der Lichtung, die Stufen bleiben liegen, und oben auf den Stufen führt ein Knopf jederzeit wieder zum See.
 
 ### Farbwelt und Klang
 
@@ -74,6 +74,8 @@ Schlafend: graugrün, stumpf, kaum Kontrast, kein Laut ausser einem gelegentlich
 ## Stufe 3: Der Spiegelsee
 
 **Thema:** Gedanken ziehen lassen. **Rang unterwegs:** Betrachtende (die Figur trägt jetzt eine Laterne). **Figur:** Der Wolkenzähler.
+
+Gebaut (Fassung 7, Dezember 2026). Texte und Werte in `src/stufen/spiegelsee.ts`, die Landschaft in `src/welten/spiegelsee.ts`, der Wolkenzähler in `src/figuren.ts` (`baueWolkenzaehler`). Was beim Bauen festgelegt wurde, steht unter «So gebaut» am Ende dieses Abschnitts.
 
 - **Gelände:** Ein hoch gelegener, kreisrunder See in einer Felsmulde. Ein Uferweg führt ganz herum, Trittsteine führen zu einer kleinen Insel mit einer Weide. Schlafend ist das Wasser matt und trüb und spiegelt nichts.
 - **Übungen:** «Gedanken wie Wolken» (kommen sehen, ziehen lassen), «Leise benennen» (jedem Gedanken das Wort «Denken» geben und zurückkehren), «Blätter auf dem Wasser» (jeden Gedanken auf ein Blatt legen und treiben lassen).
@@ -84,6 +86,17 @@ Schlafend: graugrün, stumpf, kaum Kontrast, kein Laut ausser einem gelegentlich
 - **Wiedersehen:** Die Fährfrau liegt mit dem Boot am Ufer. Sie fährt einen zur Insel, bevor die Trittsteine geweckt sind.
 - **Farbwelt:** Silberblau, Weiss, ein blasses Rosa am Horizont. Sehr ruhig, viel Himmel.
 - **Technik:** Der See braucht eine echte Spiegelung (Szene ein zweites Mal von unten gerendert, halbe Auflösung, auf Stufe «Einfach» die bisherige vorgetäuschte). Die Wolken sind eine Schicht im Himmelsmaterial, die auch im Wasser erscheint. Das weiche Rauschen (`wolkig` in `src/material.ts`) ist dafür schon da.
+
+**So gebaut:**
+
+- **Gelände:** See mit 19 Metern Halbmesser auf derselben Wasserhöhe wie im Tal, Kiesufer, Uferweg rundum, silbergrüne Wiese, dahinter ein Felsrand mit Geröll, Flechten und Schneeflecken. Im Süden ein Sattel, über den der Weg aus dem Wald heraufkommt. Im Nordwesten eine Kerbe im Fels, durch die der Felspfad hinaufführt. Die Insel mit der Weide liegt westlich der Mitte, die Trittsteine kommen vom Westufer, der Steg mit Boot und Fährfrau liegt im Südosten, die Seerosen im Nordosten. Die Sonne steht im Südwesten, damit man beim Blick auf den See und den Gipfel nicht ins Licht schaut.
+- **Spiegelung:** `Reflector` aus Three.js, in 35 % (Mittel) oder 50 % (Hoch) der Bildgrösse. Mit der Windstille wird das Wasser glatt, mit dem Spiegel wird die Spiegelung vollständig. Auf «Einfach» bleibt eine vorgetäuschte Spiegelung des Felsrands.
+- **Wolken:** Statt einer Schicht im Himmelsmaterial sind es einzelne weiche Wolkenkörper, die von Westen nach Osten ziehen. So kann man jede einzeln antippen, und das Spiegelbild entsteht von selbst. Angetippt bekommt eine Wolke einen hellen Rand, löst sich auf, ein heller Doppelton klingt, und später kommt an anderer Stelle eine neue.
+- **Meditationsblick:** Die Kamera steht beim Meditieren hinter der Figur und schaut über sie hinweg auf See und Himmel (auf der Insel unter der Weide hindurch nach Norden). Sie pendelt nur leicht.
+- **Fährfrau:** Sie fährt einen zur Insel und wieder ans Ufer, vor und nach dem Wecken der Trittsteine. Die Fahrt ist ein kurzes Hellwerden, kein ganzer Ablauf.
+- **Wolkenzähler:** Hager, pflaumenfarbener Mantel, senfgelber Schal, runde Brille, offenes Buch und Bleistift. Er wird mit jedem Gespräch ruhiger. Nach dem dritten treibt sein Papierschiffchen auf dem See, nach dem vierten liegt das Buch auf einem Stein und er geht zum Fuss des Felspfads. Danach steht er mit den Händen auf dem Rücken am Ufer und schaut hinauf.
+- **Abschluss:** Die Steine im Geröll rücken zu Stufen zusammen, man steigt gemeinsam durch die Kerbe hinauf und sieht zurück auf den ganzen See. Die Laterne brennt heller. Solange die Windebene nicht gebaut ist, führt der Knopf zurück an den Fuss des Pfads.
+- **Klang:** Der Wind wird mit der Windstille leiser. Dazu Wasser, ein feines Rascheln im Schilf und ein leiser, gläserner Ton mit dem Spiegel. Beim Legen der Felsstufen setzt sich jeder Stein mit einem dumpfen Schlag.
 
 ## Stufe 4: Die Windebene
 

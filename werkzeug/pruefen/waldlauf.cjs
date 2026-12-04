@@ -1,4 +1,4 @@
-// Spielt den Flüsterwald durch: Ankunft, Gespräche, Meditation, Wecken, Aufstieg, Fähre zurück, Neuladen.
+// Spielt den Flüsterwald durch: Ankunft, Gespräche, Meditation, Wecken, Aufstieg hinauf zum Spiegelsee, zu Fuss zurück, Fähre ins Nebeltal, Neuladen.
 // usage: node waldlauf.cjs <name> <w> <h> <q>
 const { chromium } = require('playwright');
 (async () => {
@@ -19,7 +19,7 @@ const { chromium } = require('playwright');
   const vor = (s) => p.evaluate((s) => window.__spiel.vor(s), s);
   const geh = async (x, z) => { await p.evaluate(([x, z]) => { const g = window.__spiel, s = g.spieler; s.x = x; s.z = z; s.ziel = null; s.y = g.welt.bodenHoehe(x, z); g.vor(1.5); }, [x, z]); await bilder(); };
   const text = async (sel) => ((await p.textContent(sel)) || '').replace(/\s+/g, ' ').trim();
-  const lage = () => p.evaluate(() => { const g = window.__spiel, s = g.spieler; return `stufe=${g.stufe().id || g.stufe()} zustand=${g.zustand()} spieler=${s.x.toFixed(1)},${s.z.toFixed(1)} licht=${g.stand().licht}`; });
+  const lage = () => p.evaluate(() => { const g = window.__spiel, s = g.spieler; return `stufe=${g.inhalt().id} zustand=${g.zustand()} spieler=${s.x.toFixed(1)},${s.z.toFixed(1)} licht=${g.stand().licht}`; });
   const gespraech = async (tag) => {
     console.log(tag, 'Knopf:', await text('#handlung'));
     await p.click('#handlung');
@@ -98,11 +98,19 @@ const { chromium } = require('playwright');
   await vor(3); await p.waitForTimeout(500);
   console.log('Karte:', (await text('#tafelInhalt')).slice(0, 400));
   await shot('karte');
-  await p.click('#tafel button.haupt');
-  await vor(2);
-  console.log('Nach dem Aufstieg:', await lage(), '|', await text('#hinweis'));
-  await shot('danach');
   console.log('Gebiet:', JSON.stringify(await p.evaluate(() => window.__spiel.gebiet())));
+  // Der Knopf führt hinauf zum Spiegelsee
+  await p.click('#tafel button.haupt');
+  await p.waitForTimeout(1900); await vor(3); await p.waitForTimeout(300);
+  console.log('Nach dem Aufstieg:', await lage(), '|', await text('#hinweis'));
+  await shot('spiegelsee');
+  // Zu Fuss wieder hinunter in den Wald
+  await geh(0.6, 30.8);
+  console.log('Sattel:', await text('#handlung'));
+  await p.click('#handlung');
+  await p.waitForTimeout(1900); await vor(3); await p.waitForTimeout(300);
+  console.log('Wieder im Wald:', await lage(), '|', await text('#hinweis'));
+  await shot('danach');
 
   // Zurück mit der Fähre
   await geh(-1.9, 37.4);
