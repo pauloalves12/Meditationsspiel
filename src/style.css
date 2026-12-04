@@ -31,6 +31,7 @@ body {
   height: 100%;
   display: block;
   touch-action: none;
+  cursor: grab;
 }
 
 .aus {
@@ -56,6 +57,19 @@ button {
 }
 #dunkel.an {
   opacity: 0.96;
+}
+
+/* Helles Überblenden am Ende der Überfahrt */
+#hell {
+  position: fixed;
+  inset: 0;
+  background: radial-gradient(circle at 50% 40%, #fffaf0 0%, #f8e6c4 60%, #efd09c 100%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 3.2s ease;
+}
+#hell.an {
+  opacity: 1;
 }
 
 /* Kopfzeile */

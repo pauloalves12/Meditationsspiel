@@ -2,15 +2,16 @@
 // Ablauf des Spiels: Wandern, Meditieren, Licht ausgeben, Begegnung, Abschluss.
 
 import * as THREE from 'three';
-import { Welt, hoehe, begehbar, WASSER_Y } from './world';
+import { Welt, hoehe, WASSER_Y, STEG, BOOT_ORT, FRAU_ORT, EINSTIEG } from './world';
+import { baueWanderfigur } from './figuren';
+import { Nachbild } from './nachbild';
+import { glatt, misch, klemme } from './geo';
 import { Klang } from './audio';
 import { laden, speichern, loeschen, type Spielstand } from './save';
 import {
   WECKBAR, ORTE, DAUERN, UEBUNGEN, LEKTIONEN, GESPRAECHE, FUELLSAETZE, NACHFRAGE, RAENGE,
   lichtFuer, type Weckbar, type Uebung,
 } from './content';
-
-THREE.ColorManagement.enabled = false;
 
 const param = new URLSearchParams(location.search);
 const SCHNELL = param.has('schnell'); // schaltet den Testmodus über die Adresse ein
@@ -19,36 +20,109 @@ const testmodus = () => SCHNELL || stand.test;
 const sekProMin = () => (testmodus() ? 2 : 60);
 const mobil = matchMedia('(pointer: coarse)').matches || innerWidth < 700;
 
+/** Die Uhr des Spiels. Im Test lässt sie sich vorstellen. */
+let versatz = 0;
+const jetztMs = () => performance.now() + versatz;
+
 // ---------- Grundgerüst ----------
 
 const canvas = document.getElementById('buehne') as HTMLCanvasElement;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
-renderer.setPixelRatio(Math.min(devicePixelRatio, mobil ? 1.75 : 2));
-const kamera = new THREE.PerspectiveCamera(50, 1, 0.3, 900);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const kamera = new THREE.PerspectiveCamera(50, 1, 0.3, 1600);
 
 const welt = new Welt(mobil);
 const klang = new Klang();
 let stand: Spielstand = laden();
+// Wer mitten in der Überfahrt aufgehört hat, ist drüben angekommen
+if (stand.geweckt.includes('faehre') && !stand.fertig) {
+  stand.fertig = true;
+  speichern(stand);
+}
 
-const figur = welt.baueWanderfigur();
-const spieler = { x: 0, z: 31, ziel: null as null | { x: number; z: number }, dreh: Math.PI, schritt: 0, sitz: 0 };
+const figur = baueWanderfigur(welt.schein);
+welt.scene.add(figur.gruppe);
+const spieler = { x: 0, z: 31, y: 0, ziel: null as null | { x: number; z: number }, dreh: Math.PI, schritt: 0, sitz: 0, geht: false };
+spieler.y = welt.bodenHoehe(spieler.x, spieler.z);
 
 type Zustand = 'start' | 'frei' | 'tafel' | 'meditation' | 'rueckkehr' | 'finale';
 let zustand: Zustand = 'start';
 
 // Wo man stehen muss, um etwas zu wecken
-const PUNKT: Record<string, [number, number]> = { baum: [-19.4, -22.2], faehre: [9.2, -35] };
+const PUNKT: Record<string, [number, number]> = { baum: [-19.4, -22.2], faehre: [8.0, -37.8] };
 const punkt = (w: Weckbar): [number, number] => PUNKT[w.id] ?? [w.x, w.z];
 
+// ---------- Grafikstufen ----------
+// 2 = hoch, 1 = mittel, 0 = einfach. «Automatisch» beginnt hoch und nimmt zurück, wenn das Bild ruckelt.
+
+type Stufe = 0 | 1 | 2;
+const GRAFIK = 'der-stille-weg-grafik';
+const merke = (k: string, v: string): void => {
+  try {
+    localStorage.setItem(k, v);
+  } catch {
+    /* nicht verfügbar */
+  }
+};
+const lies = (k: string): string | null => {
+  try {
+    return localStorage.getItem(k);
+  } catch {
+    return null;
+  }
+};
+const alsStufe = (s: string | null): Stufe | null => (s === '0' || s === '1' || s === '2' ? (Number(s) as Stufe) : null);
+
+const erzwungen = alsStufe(param.get('q'));
+let grafikWahl: 'auto' | Stufe = erzwungen ?? alsStufe(lies(GRAFIK)) ?? 'auto';
+let stufe: Stufe = grafikWahl === 'auto' ? (alsStufe(lies(GRAFIK + '-auto')) ?? (mobil ? 1 : 2)) : grafikWahl;
+const kannNachbild = Nachbild.moeglich(renderer);
+let nachbild: Nachbild | null = null;
+
 function groesse(): void {
+  const pixel = Math.min(devicePixelRatio || 1, [1.1, 1.5, 2][stufe]);
+  renderer.setPixelRatio(pixel);
   renderer.setSize(innerWidth, innerHeight, false);
+  nachbild?.groesse(innerWidth, innerHeight, pixel);
   kamera.aspect = innerWidth / innerHeight;
   kamera.fov = kamera.aspect < 0.8 ? 62 : 50;
   kamera.updateProjectionMatrix();
 }
+
+function wendeGrafikAn(): void {
+  // Kantenglättung nur am Computer: voll auf der hohen Stufe, halb auf der mittleren
+  const glaettung = mobil ? 0 : stufe === 2 ? 4 : 2;
+  if (stufe > 0 && kannNachbild && !nachbild) nachbild = new Nachbild(renderer, welt.scene, kamera, glaettung);
+  nachbild?.glaettung(glaettung);
+  welt.setzeQualitaet(stufe);
+  groesse();
+}
 addEventListener('resize', groesse);
-groesse();
+wendeGrafikAn();
+
+let messZeit = 0, messBilder = 0, messWarten = 4;
+/** Ruckelt das Bild über mehrere Sekunden, wird die Grafik eine Stufe einfacher. */
+function messe(roh: number): void {
+  if (grafikWahl !== 'auto' || SCHNELL || stufe === 0 || document.hidden || roh > 0.5) return;
+  if (messWarten > 0) {
+    messWarten -= roh;
+    return;
+  }
+  messZeit += roh;
+  messBilder++;
+  if (messZeit < 4) return;
+  if (messZeit / messBilder > 0.04) {
+    stufe = (stufe - 1) as Stufe;
+    merke(GRAFIK + '-auto', String(stufe));
+    wendeGrafikAn();
+    messWarten = 4;
+  }
+  messZeit = 0;
+  messBilder = 0;
+}
 
 // ---------- Oberfläche ----------
 
@@ -56,7 +130,7 @@ const $ = (id: string) => document.getElementById(id)!;
 const zeige = (el: HTMLElement, an: boolean): void => void el.classList.toggle('aus', !an);
 const kopf = $('kopf'), handlung = $('handlung') as HTMLButtonElement, hinweisEl = $('hinweis');
 const anleitung = $('anleitung'), beenden = $('beenden'), tafelEl = $('tafel'), tafelInhalt = $('tafelInhalt');
-const dunkel = $('dunkel'), lichtZahl = $('lichtZahl'), lichtKnopf = $('licht'), tonKnopf = $('tonKnopf');
+const dunkel = $('dunkel'), hell = $('hell'), lichtZahl = $('lichtZahl'), lichtKnopf = $('licht'), tonKnopf = $('tonKnopf');
 
 let hinweisTimer = 0;
 function hinweis(text: string, sekunden = 6): void {
@@ -99,6 +173,8 @@ function schliesseTafel(): void {
 
 const ortRadius = (n: number) => (n > 0 ? 7 + 2.2 * Math.min(n, 7) : 5);
 const globalWert = () => (stand.fertig ? 1 : stand.geweckt.length / WECKBAR.length);
+/** Der Funke wächst mit allem, was geweckt ist. */
+const funkeGroesse = () => (stand.fertig ? 2.5 : 1.25 + stand.geweckt.length * 0.1);
 
 function wendeAn(sofort: boolean): void {
   for (const id of stand.geweckt) {
@@ -107,18 +183,8 @@ function wendeAn(sofort: boolean): void {
   }
   stand.ort.forEach((n, i) => welt.setzeOrt(i, ortRadius(n), n > 0 ? 1 : 0, sofort));
   welt.setzeGlobal(globalWert(), sofort);
-  zeigeRang();
+  figur.setzeRang(stand.fertig);
   zeigeLicht();
-}
-
-function zeigeRang(): void {
-  const n = stand.geweckt.length;
-  figur.funke.scale.setScalar(stand.fertig ? 2.8 : 1.4 + n * 0.1);
-  figur.umhang.uniforms.uFarbe.value.set(stand.fertig ? '#c5583e' : '#8f919b');
-  if (stand.fertig) {
-    welt.faehre.position.z = -104.6;
-    welt.faehrfrau.position.set(9.9, WASSER_Y + 0.45, -104);
-  }
 }
 
 for (const b of stand.blumen) welt.blumeDazu(b[0], b[1], b[2], false);
@@ -169,7 +235,12 @@ $('beginnen').addEventListener('click', () => {
   zeigeTest();
   const heute = new Date().toDateString();
   if (!hatFortschritt) {
-    hinweis(mobil ? 'Tippe auf den Boden, um zu gehen. Folge dem Weg zur Lichtsäule.' : 'Klicke auf den Boden oder nutze die Pfeiltasten, um zu gehen. Folge dem Weg zur Lichtsäule.', 10);
+    hinweis(
+      mobil
+        ? 'Tippe auf den Boden, um zu gehen. Ziehe mit dem Finger, um dich umzusehen. Folge dem Weg zur Lichtsäule.'
+        : 'Klicke auf den Boden oder nutze die Pfeiltasten, um zu gehen. Ziehe mit der Maus, um dich umzusehen. Folge dem Weg zur Lichtsäule.',
+      12,
+    );
   } else if (stand.letzterTag && stand.letzterTag !== heute) {
     hinweis('Schön, dass du wieder da bist.', 6);
   }
@@ -185,12 +256,27 @@ tonKnopf.addEventListener('click', () => {
 // ---------- Wegbuch ----------
 
 function zeigeWegbuch(): void {
-  if (zustand !== 'frei') return;
   const seiten = LEKTIONEN.map((l, i) =>
     stand.lektionen.includes(i)
       ? `<div class="lektion"><b>${l.satz}</b><span>Für den Alltag: ${l.alltag}</span></div>`
       : `<div class="lektion offen">Noch nicht gefunden · ${l.quelle}</div>`,
   ).join('');
+  const wahl = (w: 'auto' | Stufe, text: string) => `<button data-a="g${w}" class="${grafikWahl === w ? 'gewaehlt' : ''}">${text}</button>`;
+  const h: Record<string, () => void> = { zu: schliesseTafel };
+  for (const w of ['auto', 2, 1, 0] as const) {
+    h[`g${w}`] = () => {
+      grafikWahl = w;
+      merke(GRAFIK, String(w));
+      if (w === 'auto') {
+        stufe = mobil ? 1 : 2;
+        merke(GRAFIK + '-auto', String(stufe));
+        messWarten = 4;
+        messZeit = messBilder = 0;
+      } else stufe = w;
+      wendeGrafikAn();
+      zeigeWegbuch();
+    };
+  }
   tafel(
     `<p class="klein">Wegbuch · ${RAENGE[stand.fertig ? 1 : 0]}</p>
      <h2>Das Nebeltal</h2>
@@ -200,11 +286,14 @@ function zeigeWegbuch(): void {
        <div>${stand.geweckt.length}/${WECKBAR.length}<small>geweckt</small></div>
      </div>
      ${seiten}
+     <div class="lektion"><p class="klein">Grafik</p>
+       <div class="wahl">${wahl('auto', 'Automatisch')}${wahl(2, 'Hoch')}${wahl(1, 'Mittel')}${wahl(0, 'Einfach')}</div>
+     </div>
      <div class="fuss"><span></span><button class="haupt" data-a="zu">Schliessen</button></div>`,
-    { zu: schliesseTafel },
+    h,
   );
 }
-$('wegbuchKnopf').addEventListener('click', zeigeWegbuch);
+$('wegbuchKnopf').addEventListener('click', () => zustand === 'frei' && zeigeWegbuch());
 lichtKnopf.addEventListener('click', () => {
   if (zustand === 'frei') hinweis('Licht bekommst du für jede Minute in Stille. Gib es bei den schwebenden Lichtern aus, um das Tal zu wecken.', 7);
 });
@@ -249,7 +338,8 @@ function findeNah(): Nah | null {
     }
   };
   ORTE.forEach((o, i) => pruefe(o.x, o.z, 2.8, { typ: 'ort', i }));
-  if (!stand.fertig) pruefe(welt.faehrfrau.position.x, welt.faehrfrau.position.z, 3, { typ: 'faehrfrau' });
+  const f = welt.faehrfrau.gruppe.position;
+  pruefe(f.x, f.z, 3, { typ: 'faehrfrau' });
   for (const w of WECKBAR) {
     if (stand.geweckt.includes(w.id)) continue;
     const [x, z] = punkt(w);
@@ -289,7 +379,6 @@ function wecke(w: Weckbar): void {
   klang.klingen(1 + stand.geweckt.length * 0.03);
   klang.schicht(w.id, WECKBAR.indexOf(w));
   zeigeLicht(true);
-  zeigeRang();
   speichern(stand);
   if (w.id === 'faehre') return starteFinale();
   hinweis(w.geweckt, 6);
@@ -303,10 +392,11 @@ function wecke(w: Weckbar): void {
 function sprich(): void {
   const i = stand.gespraech;
   const bereit = [true, stand.sitzungen >= 1, stand.sitzungen >= 3, andereWach()][i];
-  if (i >= GESPRAECHE.length || !bereit) {
+  if (stand.fertig || i >= GESPRAECHE.length || !bereit) {
     let satz = FUELLSAETZE[(stand.sitzungen + stand.geweckt.length) % FUELLSAETZE.length];
     if (i === 3) satz = 'Das Tal ist noch nicht ganz wach. Wenn überall Licht ist, reden wir über die Überfahrt.';
-    if (i >= GESPRAECHE.length) satz = 'Ich bin bereit. Wecke die Fähre, sie liegt gleich dort am Steg.';
+    if (i >= GESPRAECHE.length) satz = 'Ich bin bereit. Wecke die Fähre, sie liegt gleich dort am Steg. Dann fahren wir zusammen hinüber.';
+    if (stand.fertig) satz = 'Der Flüsterwald ist noch nicht so weit. Wenn er es ist, fahren wir wieder hinüber. Bis dahin: Setz dich, wann immer du magst.';
     tafel(`<p class="sprecher">Die Fährfrau</p><p class="zitat">«${satz}»</p><div class="fuss"><span></span><button class="haupt" data-a="zu">Weiter</button></div>`, { zu: schliesseTafel }, true);
     return;
   }
@@ -404,7 +494,7 @@ function starteMeditation(ort: number, uebung: Uebung): void {
   spieler.z = ORTE[ort].z;
   spieler.ziel = null;
   med = {
-    ort, minuten: wahlMinuten, zu: wahlZu, start: performance.now(), dauer: wahlMinuten * sekProMin(), uebung,
+    ort, minuten: wahlMinuten, zu: wahlZu, start: jetztMs(), dauer: wahlMinuten * sekProMin(), uebung,
     zeile: -2, atem: 0, steigt: true, gedrueckt: false, letzteEingabe: -1e9, letzteBlume: 0, blumen: 0, fertig: false,
   };
   if (stand.ort[ort] === 0) welt.setzeOrt(ort, 5, 1);
@@ -489,7 +579,7 @@ function beendeMeditation(voll: boolean): void {
   const m = med!;
   if (m.fertig) return;
   m.fertig = true;
-  const minuten = voll ? m.minuten : (performance.now() - m.start) / 1000 / sekProMin();
+  const minuten = voll ? m.minuten : (jetztMs() - m.start) / 1000 / sekProMin();
   klang.gong();
   if (m.zu && voll) {
     setTimeout(() => klang.gong(0.8), 2600);
@@ -559,104 +649,238 @@ function zeigeErgebnis(): void {
   );
 }
 
-// ---------- Abschluss ----------
+// ---------- Abschluss: die Überfahrt ----------
+// Die Fährfrau und die Wanderfigur gehen über den Steg, steigen ein und fahren zusammen los.
 
-let finaleT = 0;
+interface Finale {
+  t: number;
+  weg: number[][];
+  frauWeg: number[][];
+  hell: boolean;
+  karte: boolean;
+  gong: boolean;
+}
+let finale: Finale | null = null;
+let frauGeht = false, frauStakt = false;
+
+/** Ort auf einem Weg aus Strecken, t von 0 bis 1 nach der Länge gemessen. */
+function aufWeg(weg: number[][], t: number): { x: number; z: number; dreh: number } {
+  const laengen = weg.slice(1).map((p, i) => Math.hypot(p[0] - weg[i][0], p[1] - weg[i][1]));
+  let rest = klemme(t, 0, 1) * laengen.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < laengen.length; i++) {
+    if (rest <= laengen[i] || i === laengen.length - 1) {
+      const a = weg[i], b = weg[i + 1], k = laengen[i] > 1e-6 ? Math.min(1, rest / laengen[i]) : 1;
+      return { x: misch(a[0], b[0], k), z: misch(a[1], b[1], k), dreh: Math.atan2(b[0] - a[0], b[1] - a[1]) };
+    }
+    rest -= laengen[i];
+  }
+  return { x: weg[0][0], z: weg[0][1], dreh: 0 };
+}
+
 function starteFinale(): void {
   zustand = 'finale';
-  finaleT = 0;
+  spieler.ziel = null;
+  const f = welt.faehrfrau.gruppe.position;
+  finale = {
+    t: 0,
+    weg: [[spieler.x, spieler.z], [8.0, klemme(spieler.z, EINSTIEG.vorn[1], STEG.z1 - 0.6)], EINSTIEG.vorn],
+    frauWeg: [[f.x, f.z], [7.9, STEG.z1 - 0.5], EINSTIEG.hinten],
+    hell: false,
+    karte: false,
+    gong: false,
+  };
   zeige(kopf, false);
   zeige(handlung, false);
   zeige(hinweisEl, false);
   welt.setzeGlobal(1);
-  setTimeout(() => klang.gong(0.9), 3200);
 }
 
 function taktFinale(dt: number): void {
-  const vorher = finaleT;
-  finaleT += dt;
-  const f = welt.faehrfrau, boot = welt.faehre;
-  const einsteigen = Math.min(1, finaleT / 3.2);
-  const fahrt = Math.min(1, Math.max(0, (finaleT - 3.6) / 15));
-  const e = fahrt * fahrt * (3 - 2 * fahrt);
-  boot.position.z = -38.6 - e * 66;
-  boot.rotation.z = Math.sin(finaleT * 1.3) * 0.02;
-  if (einsteigen < 1) {
-    const s = einsteigen * einsteigen * (3 - 2 * einsteigen);
-    f.position.x = 6.6 + (9.9 - 6.6) * s;
-    f.position.z = -32.6 + (-38.0 + 32.6) * s;
-    f.position.y = Math.max(hoehe(f.position.x, f.position.z), WASSER_Y + 0.45) + Math.abs(Math.sin(finaleT * 7)) * 0.06;
-    f.rotation.y = Math.PI;
-  } else {
-    f.position.set(9.9, WASSER_Y + 0.45, boot.position.z + 0.6);
+  const f = finale!;
+  f.t += dt;
+  const t = f.t, boot = welt.boot, b = boot.gruppe.position, frau = welt.faehrfrau.gruppe;
+
+  // Die Fähre gleitet nach Norden über den See
+  const e = glatt(0, 1, (t - 4.8) / 16);
+  b.set(BOOT_ORT[0] + e * 3.5, WASSER_Y + Math.sin(t * 1.1) * 0.025, BOOT_ORT[1] - e * 74);
+  boot.gruppe.rotation.set(0, -0.06 * Math.sin(e * Math.PI), Math.sin(t * 1.3) * 0.018);
+  if (!f.gong && t > 4.6) {
+    f.gong = true;
+    klang.gong(0.9);
+    // Mit dem Ablegen zieht die Farbe in den Umhang
+    figur.setzeRang(true, true);
   }
-  if (vorher < 13 && finaleT >= 13) {
+
+  // Einsteigen: erst über den Steg gehen, dann mit einem kleinen Sprung ins Boot
+  const steige = (weg: number[][], platz: THREE.Vector3, los: number, an: number, ding: { x: number; y: number; z: number }): number => {
+    if (t < an) {
+      const p = aufWeg(weg, glatt(0, 1, (t - los) / (an - los)));
+      ding.x = p.x;
+      ding.z = p.z;
+      ding.y = welt.bodenHoehe(p.x, p.z);
+      return t > los ? p.dreh : NaN;
+    }
+    const s = glatt(0, 1, (t - an) / 0.85), von = weg[weg.length - 1];
+    ding.x = misch(von[0], b.x + platz.x, s);
+    ding.z = misch(von[1], b.z + platz.z, s);
+    ding.y = misch(STEG.y, b.y + platz.y, s) + Math.sin(s * Math.PI) * 0.32;
+    return s < 1 ? Math.atan2(b.x + platz.x - von[0], b.z + platz.z - von[1]) : Math.PI;
+  };
+  const fd = steige(f.frauWeg, boot.platzHinten, 0, 2.4, frau.position);
+  if (!Number.isNaN(fd)) frau.rotation.y = dreheZu(frau.rotation.y, fd, dt * 7);
+  frauGeht = t < 3.2;
+  frauStakt = t > 4.2;
+  const sd = steige(f.weg, boot.platzVorn, 0.5, 3.3, spieler);
+  if (!Number.isNaN(sd)) spieler.dreh = dreheZu(spieler.dreh, sd, dt * 7);
+  spieler.geht = t > 0.5 && t < 4.1;
+  if (spieler.geht) spieler.schritt += dt * 9;
+
+  // Am Ende wird das Bild hell, dann folgt die Abschlusskarte
+  if (!f.hell && t > 16.2) {
+    f.hell = true;
+    hell.classList.add('an');
+  }
+  if (!f.karte && t > 19.6) {
+    f.karte = true;
     stand.fertig = true;
     speichern(stand);
-    zeigeRang();
+    figur.setzeRang(true);
     tafel(
       `<p class="klein">Stufe 1 abgeschlossen</p>
-       <h2>Die Fähre hat abgelegt</h2>
-       <p>Du hast das Nebeltal geweckt, ${Math.round(stand.minuten)} Minuten lang, Atemzug für Atemzug. Die Fährfrau fährt voraus und wartet am anderen Ufer, im Flüsterwald.</p>
+       <h2>Ihr habt abgelegt</h2>
+       <p>Du hast das Nebeltal geweckt, ${Math.round(stand.minuten)} Minuten lang, Atemzug für Atemzug. Jetzt bringt dich die Fährfrau über den See, dem Flüsterwald entgegen.</p>
        <p>Bisher warst du auf der Suche. Jetzt beginnst du zu lauschen: Dein Umhang trägt Farbe, und dein Licht ist gewachsen.</p>
-       <p class="fein">Der Flüsterwald folgt in der nächsten Etappe. Das Nebeltal bleibt offen: Du kannst dich jederzeit wieder hinsetzen.</p>
-       <div class="fuss"><span></span><button class="haupt" data-a="zu">Im Tal bleiben</button></div>`,
-      {
-        zu: () => {
-          schliesseTafel();
-          zeige(kopf, true);
-        },
-      },
+       <p class="fein">Der Flüsterwald folgt in der nächsten Etappe. Bis dahin bringt dich die Fähre zurück ins Nebeltal. Es bleibt offen: Du kannst dich jederzeit wieder hinsetzen.</p>
+       <div class="fuss"><span></span><button class="haupt" data-a="zu">Zurück ins Nebeltal</button></div>`,
+      { zu: beendeFinale },
     );
   }
 }
 
-// ---------- Eingabe ----------
+function dreheZu(von: number, zu: number, k: number): number {
+  const d = Math.atan2(Math.sin(zu - von), Math.cos(zu - von));
+  return von + d * Math.min(1, k);
+}
 
+/** Nach der Überfahrt liegt die Fähre wieder am Steg, und man steht im erwachten Tal. */
+function beendeFinale(): void {
+  finale = null;
+  frauGeht = frauStakt = false;
+  welt.boot.gruppe.position.set(BOOT_ORT[0], WASSER_Y, BOOT_ORT[1]);
+  welt.boot.gruppe.rotation.set(0, 0, 0);
+  const frau = welt.faehrfrau.gruppe;
+  frau.position.set(FRAU_ORT[0], hoehe(FRAU_ORT[0], FRAU_ORT[1]), FRAU_ORT[1]);
+  frau.rotation.y = Math.PI * 0.82;
+  spieler.x = 8.0;
+  spieler.z = -35.2;
+  spieler.y = welt.bodenHoehe(spieler.x, spieler.z);
+  spieler.dreh = 0;
+  spieler.sitz = 0;
+  spieler.geht = false;
+  // Blick vom Steg zurück ins Tal
+  sicht.winkel = Math.PI * 0.86;
+  sicht.neigung = 0.4;
+  springeKamera = true;
+  hell.classList.remove('an');
+  schliesseTafel();
+  zeige(kopf, true);
+  hinweis('Die Fähre hat dich zurückgebracht. Das Nebeltal ist erwacht und bleibt dein Ort der Stille.', 9);
+}
+
+// ---------- Eingabe ----------
+// Tippen oder klicken: dorthin gehen. Ziehen: sich umsehen. Zwei Finger oder Mausrad: näher und weiter.
+
+const sicht = { winkel: 0, neigung: 0.46, abstand: 11.8 };
 const strahl = new THREE.Raycaster();
 const tasten = new Set<string>();
-let zeigerUnten = false;
+const zeiger = new Map<number, { x: number; y: number }>();
+let zug: null | { id: number; x0: number; y0: number; x: number; y: number; gezogen: boolean } = null;
+let kneif = 0;
 
-function setzeZiel(e: PointerEvent): void {
-  const maus = new THREE.Vector2((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
-  strahl.setFromCamera(maus, kamera);
-  const treffer = strahl.intersectObject(welt.gelaende, false)[0];
+function setzeZiel(px: number, py: number): void {
+  strahl.setFromCamera(new THREE.Vector2((px / innerWidth) * 2 - 1, -(py / innerHeight) * 2 + 1), kamera);
+  const treffer = strahl.intersectObjects(welt.klickbar, true)[0];
   if (!treffer) return;
   spieler.ziel = { x: treffer.point.x, z: treffer.point.z };
   welt.zielRing.position.set(treffer.point.x, treffer.point.y + 0.1, treffer.point.z);
   (welt.zielRing.material as THREE.MeshBasicMaterial).opacity = 0.9;
 }
 
+const zoome = (faktor: number): void => {
+  sicht.abstand = klemme(sicht.abstand * faktor, 4.5, 26);
+};
+
 canvas.addEventListener('pointerdown', (e) => {
   if (zustand === 'meditation' && med) {
     med.gedrueckt = true;
-    med.letzteEingabe = performance.now();
+    med.letzteEingabe = jetztMs();
     return;
   }
   if (zustand !== 'frei') return;
-  zeigerUnten = true;
+  zeiger.set(e.pointerId, { x: e.clientX, y: e.clientY });
   canvas.setPointerCapture?.(e.pointerId);
-  setzeZiel(e);
+  if (zeiger.size === 1) zug = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, gezogen: false };
+  else {
+    zug = null;
+    kneif = 0;
+  }
 });
+
 canvas.addEventListener('pointermove', (e) => {
-  if (zeigerUnten && zustand === 'frei') setzeZiel(e);
+  const z = zeiger.get(e.pointerId);
+  if (!z) return;
+  z.x = e.clientX;
+  z.y = e.clientY;
+  if (zeiger.size >= 2) {
+    const [a, b] = [...zeiger.values()];
+    const d = Math.hypot(a.x - b.x, a.y - b.y);
+    if (kneif > 0 && d > 0) zoome(kneif / d);
+    kneif = d;
+    return;
+  }
+  if (!zug || zug.id !== e.pointerId) return;
+  const dx = e.clientX - zug.x, dy = e.clientY - zug.y;
+  zug.x = e.clientX;
+  zug.y = e.clientY;
+  if (!zug.gezogen && Math.hypot(e.clientX - zug.x0, e.clientY - zug.y0) > 8) {
+    zug.gezogen = true;
+    canvas.style.cursor = 'grabbing';
+  }
+  if (zug.gezogen) {
+    sicht.winkel -= dx * 0.0055;
+    sicht.neigung = klemme(sicht.neigung + dy * 0.0042, 0.08, 1.3);
+  }
 });
-const los = () => {
-  zeigerUnten = false;
+
+const los = (e: PointerEvent) => {
   if (med) {
-    if (med.gedrueckt) med.letzteEingabe = performance.now();
+    if (med.gedrueckt) med.letzteEingabe = jetztMs();
     med.gedrueckt = false;
   }
+  if (!zeiger.has(e.pointerId)) return;
+  zeiger.delete(e.pointerId);
+  kneif = 0;
+  canvas.style.cursor = '';
+  if (zug && zug.id === e.pointerId && !zug.gezogen && e.type === 'pointerup' && zustand === 'frei') setzeZiel(e.clientX, e.clientY);
+  zug = null;
 };
 addEventListener('pointerup', los);
 addEventListener('pointercancel', los);
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+canvas.addEventListener(
+  'wheel',
+  (e) => {
+    e.preventDefault();
+    if (zustand === 'frei') zoome(Math.exp(klemme(e.deltaY, -200, 200) * 0.0012));
+  },
+  { passive: false },
+);
 
 addEventListener('keydown', (e) => {
   if (e.code === 'Space' && zustand === 'meditation' && med) {
     if (!e.repeat) {
       med.gedrueckt = true;
-      med.letzteEingabe = performance.now();
+      med.letzteEingabe = jetztMs();
     }
     e.preventDefault();
     return;
@@ -665,7 +889,10 @@ addEventListener('keydown', (e) => {
   tasten.add(e.code);
 });
 addEventListener('keyup', (e) => {
-  if (e.code === 'Space') los();
+  if (e.code === 'Space' && med) {
+    if (med.gedrueckt) med.letzteEingabe = jetztMs();
+    med.gedrueckt = false;
+  }
   tasten.delete(e.code);
 });
 addEventListener('blur', () => tasten.clear());
@@ -673,83 +900,111 @@ addEventListener('blur', () => tasten.clear());
 // ---------- Bewegung und Kamera ----------
 
 function taktSpieler(dt: number): void {
-  let dx = 0, dz = 0;
-  if (zustand === 'frei') {
-    if (tasten.has('ArrowUp') || tasten.has('KeyW')) dz -= 1;
-    if (tasten.has('ArrowDown') || tasten.has('KeyS')) dz += 1;
-    if (tasten.has('ArrowLeft') || tasten.has('KeyA')) dx -= 1;
-    if (tasten.has('ArrowRight') || tasten.has('KeyD')) dx += 1;
-    if (dx || dz) spieler.ziel = null;
-    else if (spieler.ziel) {
-      dx = spieler.ziel.x - spieler.x;
-      dz = spieler.ziel.z - spieler.z;
-      if (Math.hypot(dx, dz) < 0.2) {
+  if (!finale) {
+    let vor = 0, seit = 0, dx = 0, dz = 0;
+    if (zustand === 'frei') {
+      if (tasten.has('ArrowUp') || tasten.has('KeyW')) vor += 1;
+      if (tasten.has('ArrowDown') || tasten.has('KeyS')) vor -= 1;
+      if (tasten.has('ArrowLeft') || tasten.has('KeyA')) seit -= 1;
+      if (tasten.has('ArrowRight') || tasten.has('KeyD')) seit += 1;
+      if (vor || seit) {
+        // Die Tasten richten sich nach dem Blick: «vor» heisst von der Kamera weg
+        const sw = Math.sin(sicht.winkel), cw = Math.cos(sicht.winkel);
+        dx = -sw * vor + cw * seit;
+        dz = -cw * vor - sw * seit;
         spieler.ziel = null;
-        dx = dz = 0;
+      } else if (spieler.ziel) {
+        dx = spieler.ziel.x - spieler.x;
+        dz = spieler.ziel.z - spieler.z;
+        if (Math.hypot(dx, dz) < 0.2) {
+          spieler.ziel = null;
+          dx = dz = 0;
+        }
       }
     }
+    const l = Math.hypot(dx, dz);
+    spieler.geht = l > 0;
+    if (spieler.geht) {
+      const v = 4.8 * dt;
+      const sx = (dx / l) * v, sz = (dz / l) * v;
+      if (welt.begehbar(spieler.x + sx, spieler.z + sz)) {
+        spieler.x += sx;
+        spieler.z += sz;
+      } else if (welt.begehbar(spieler.x + sx, spieler.z)) spieler.x += sx;
+      else if (welt.begehbar(spieler.x, spieler.z + sz)) spieler.z += sz;
+      else spieler.ziel = null;
+      spieler.dreh = dreheZu(spieler.dreh, Math.atan2(dx, dz), dt * 9);
+      spieler.schritt += dt * 9;
+    }
+    // Die Figur steht immer auf dem, was unter ihr ist: Boden, Brücke oder Steg
+    const boden = welt.bodenHoehe(spieler.x, spieler.z);
+    spieler.y += (boden - spieler.y) * Math.min(1, dt * 14);
   }
-  const l = Math.hypot(dx, dz);
-  const geht = l > 0;
-  if (geht) {
-    const v = 4.8 * dt;
-    const sx = (dx / l) * v, sz = (dz / l) * v;
-    if (begehbar(spieler.x + sx, spieler.z + sz)) {
-      spieler.x += sx;
-      spieler.z += sz;
-    } else if (begehbar(spieler.x + sx, spieler.z)) spieler.x += sx;
-    else if (begehbar(spieler.x, spieler.z + sz)) spieler.z += sz;
-    else spieler.ziel = null;
-    const zielDreh = Math.atan2(dx, dz);
-    let d = zielDreh - spieler.dreh;
-    d = Math.atan2(Math.sin(d), Math.cos(d));
-    spieler.dreh += d * Math.min(1, dt * 9);
-    spieler.schritt += dt * 9;
-  }
-  const sitzt = zustand === 'meditation' || zustand === 'rueckkehr';
-  spieler.sitz += ((sitzt ? 1 : 0) - spieler.sitz) * Math.min(1, dt * 2.5);
-  const g = figur.gruppe;
-  const hupf = geht ? Math.abs(Math.sin(spieler.schritt)) * 0.09 : 0;
-  g.position.set(spieler.x, hoehe(spieler.x, spieler.z) + hupf - spieler.sitz * 0.32, spieler.z);
-  g.rotation.y = spieler.dreh;
-  g.rotation.x = geht ? 0.07 : 0;
-  g.scale.set(1 + spieler.sitz * 0.12, 1 - spieler.sitz * 0.16, 1 + spieler.sitz * 0.12);
+  const sitzt = zustand === 'meditation' || zustand === 'rueckkehr' || (finale !== null && finale.t > 4.1);
+  spieler.sitz += ((sitzt ? (finale ? 0.7 : 1) : 0) - spieler.sitz) * Math.min(1, dt * 2.5);
+  // Beim Meditieren sitzt die Figur auf dem Stein, nicht darin
+  figur.gruppe.position.set(spieler.x, spieler.y + (finale ? 0 : spieler.sitz * 0.16), spieler.z);
+  figur.gruppe.rotation.y = spieler.dreh;
   const ring = welt.zielRing.material as THREE.MeshBasicMaterial;
   ring.opacity = spieler.ziel ? Math.max(0.35, ring.opacity - dt) : Math.max(0, ring.opacity - dt * 3);
 }
 
 const kamOrt = new THREE.Vector3(0, 10, 46), kamBlick = new THREE.Vector3(0, 2, 20);
 const zielOrt = new THREE.Vector3(), zielBlick = new THREE.Vector3();
+const fokus = new THREE.Vector3(spieler.x, spieler.y, spieler.z), hilf = new THREE.Vector3();
+let freiSeit = 0, springeKamera = false, sichtFrei = 1;
 
 function taktKamera(dt: number, zeit: number): void {
   const hoch = kamera.aspect < 0.8 ? 1.2 : 1;
-  const p = figur.gruppe.position;
+  hilf.set(spieler.x, spieler.y, spieler.z);
+  if (springeKamera) fokus.copy(hilf);
+  else fokus.lerp(hilf, 1 - Math.exp(-dt * 7));
+  const p = fokus;
+  const sw = Math.sin(sicht.winkel), cw = Math.cos(sicht.winkel);
+  const frei = (zustand === 'frei' || zustand === 'tafel') && !finale;
+  freiSeit = frei ? freiSeit + dt : 0;
   let rate = 2.6;
   if (zustand === 'start') {
     zielOrt.set(Math.sin(zeit * 0.05) * 4, 9, 47);
     zielBlick.set(0, 3, 10);
     rate = 0.6;
+  } else if (finale) {
+    // Schräg von hinten, damit beide im Boot zu sehen sind. Zum Schluss bleibt die Kamera zurück.
+    const b = welt.boot.gruppe.position, weit = glatt(9.5, 17, finale.t);
+    if (kamera.aspect < 0.8) {
+      zielOrt.set(b.x - 6.2, 5.4 + weit * 3, b.z + 6.8 + weit * 5);
+      zielBlick.set(b.x + 0.3, 1.0, b.z - 1.5);
+    } else {
+      zielOrt.set(b.x - 6.5, 3.8 + weit * 2.4, b.z + 7 + weit * 5);
+      zielBlick.set(b.x + 1.5, 1.0, b.z - 5);
+    }
+    rate = 2.2;
   } else if (zustand === 'meditation') {
-    const w = Math.sin(zeit * 0.04) * 0.55;
+    const w = sicht.winkel + Math.sin(zeit * 0.04) * 0.55;
     zielOrt.set(p.x + Math.sin(w) * 9.5 * hoch, p.y + 4.4, p.z + Math.cos(w) * 9.5 * hoch);
     zielBlick.set(p.x, p.y + 1.1, p.z);
     rate = 0.5;
   } else if (zustand === 'rueckkehr') {
-    zielOrt.set(p.x + 3, p.y + 11.5, p.z + 17 * hoch);
-    zielBlick.set(p.x, p.y + 0.5, p.z - 4);
+    zielOrt.set(p.x + sw * 17 * hoch + cw * 3, p.y + 11.5, p.z + cw * 17 * hoch - sw * 3);
+    zielBlick.set(p.x - sw * 4, p.y + 0.5, p.z - cw * 4);
     rate = 0.45;
-  } else if (zustand === 'finale' || (zustand === 'tafel' && finaleT > 0 && !stand.fertig)) {
-    zielOrt.set(p.x - 3, p.y + 5, p.z + 9 * hoch);
-    zielBlick.set(welt.faehre.position.x, 1.5, welt.faehre.position.z);
-    rate = 0.7;
   } else {
-    zielOrt.set(p.x, p.y + 6.3 * hoch, p.z + 10.6 * hoch);
-    zielBlick.set(p.x, p.y + 1.3, p.z - 1.6);
+    const a = sicht.abstand * hoch, cn = Math.cos(sicht.neigung);
+    zielOrt.set(p.x + sw * cn * a, p.y + 1.3 + Math.sin(sicht.neigung) * a, p.z + cw * cn * a);
+    zielBlick.set(p.x - sw * 1.4, p.y + 1.3, p.z - cw * 1.4);
+    // Steht ein Baum zwischen Kamera und Figur, rückt die Kamera näher heran
+    hilf.set(p.x, p.y + 1.3, p.z);
+    const soll = klemme(welt.freieSicht(hilf, zielOrt) - 0.06, Math.min(1, 3.2 / a), 1);
+    sichtFrei += (soll - sichtFrei) * Math.min(1, dt * (soll < sichtFrei ? 12 : 2.5));
+    if (sichtFrei < 0.999) zielOrt.lerpVectors(hilf, zielOrt, sichtFrei);
+    // Nach einer Meditation gleitet die Kamera langsam zurück, danach folgt sie dem Finger unmittelbar
+    rate = misch(2.4, 16, glatt(1.2, 3.2, freiSeit));
   }
-  const k = 1 - Math.exp(-dt * rate);
+  const k = springeKamera ? 1 : 1 - Math.exp(-dt * rate);
+  springeKamera = false;
   kamOrt.lerp(zielOrt, k);
   kamBlick.lerp(zielBlick, k);
-  const boden = hoehe(kamOrt.x, kamOrt.z) + 1.2;
+  const boden = Math.max(hoehe(kamOrt.x, kamOrt.z), WASSER_Y) + 1.0;
   if (kamOrt.y < boden) kamOrt.y = boden;
   kamera.position.copy(kamOrt);
   kamera.lookAt(kamBlick);
@@ -760,29 +1015,39 @@ function taktKamera(dt: number, zeit: number): void {
 const uhr = new THREE.Clock();
 let zeit = 0, nahTimer = 0;
 
-function bild(): void {
-  requestAnimationFrame(bild);
-  const dt = Math.min(0.1, uhr.getDelta());
+/** Ein Schritt der Spielwelt. Gezeichnet wird getrennt davon. */
+function schritt(dt: number): void {
   zeit += dt;
-  const jetzt = performance.now();
+  const jetzt = jetztMs();
 
   if (zustand === 'meditation' && med) taktMeditation(dt, jetzt);
   if (zustand === 'rueckkehr') {
     rueckkehr.t += dt;
     if (rueckkehr.t > (testmodus() ? 4 : 7.5)) zeigeErgebnis();
   }
-  if (zustand === 'finale' || (finaleT > 0 && finaleT < 19)) taktFinale(dt);
+  if (finale) taktFinale(dt);
   taktSpieler(dt);
 
   // Atemring und Funke
   const ring = welt.atemRing, rm = ring.material as THREE.MeshBasicMaterial;
   const aktiv = zustand === 'meditation' && med && !med.zu;
   const atem = med ? med.atem : 0.5 + 0.5 * Math.sin(zeit * 0.9);
-  rm.opacity += ((aktiv ? 0.22 + 0.4 * atem : 0) - rm.opacity) * Math.min(1, dt * 2);
-  ring.position.set(spieler.x, hoehe(spieler.x, spieler.z) + 0.25, spieler.z);
+  rm.opacity += ((aktiv ? 0.2 + 0.4 * atem : 0) - rm.opacity) * Math.min(1, dt * 2);
+  ring.position.set(spieler.x, spieler.y + 0.25, spieler.z);
   ring.scale.setScalar(1.4 + 2.6 * (med ? med.atem : 0));
-  const basis = stand.fertig ? 2.8 : 1.4 + stand.geweckt.length * 0.1;
-  figur.funke.scale.setScalar(basis * (0.9 + 0.35 * atem * (med ? 1.6 : 0.4)));
+  const puls = 0.9 + 0.35 * atem * (med ? 1.6 : 0.4);
+  figur.takt(dt, zeit, spieler.geht, spieler.schritt, spieler.sitz, funkeGroesse() * puls);
+  welt.setzeFunke(figur.funkeOrt, 4.6 + funkeGroesse() * 1.3, 0.75 * puls);
+
+  // Die Fähre schaukelt leicht, und die Fährfrau schaut der Wanderfigur nach
+  if (!finale) {
+    const b = welt.boot.gruppe, f = welt.faehrfrau.gruppe;
+    b.position.y = WASSER_Y + Math.sin(zeit * 0.9) * 0.02;
+    b.rotation.z = Math.sin(zeit * 0.7) * 0.012;
+    const dx = spieler.x - f.position.x, dz = spieler.z - f.position.z;
+    if (Math.hypot(dx, dz) < 9) f.rotation.y = dreheZu(f.rotation.y, Math.atan2(dx, dz), dt * 2.5);
+  }
+  welt.faehrfrau.takt(dt, zeit, frauGeht, frauStakt);
 
   if (zustand === 'frei') {
     nahTimer -= dt;
@@ -795,13 +1060,42 @@ function bild(): void {
   taktKamera(dt, zeit);
   welt.takt(dt, zeit, kamera);
   klang.takt(dt);
-  renderer.render(welt.scene, kamera);
+}
+
+function male(): void {
+  if (nachbild && stufe > 0) nachbild.male(zeit);
+  else renderer.render(welt.scene, kamera);
+}
+
+function bild(): void {
+  requestAnimationFrame(bild);
+  const roh = uhr.getDelta();
+  schritt(Math.min(0.1, roh));
+  messe(roh);
+  male();
 }
 bild();
 
 // Wenn das Gerät gesperrt war: Die Meditation läuft nach der Uhr weiter und endet richtig.
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && med && zustand === 'meditation') taktMeditation(0, performance.now());
+  if (!document.hidden && med && zustand === 'meditation') taktMeditation(0, jetztMs());
 });
 
-if (SCHNELL) (window as any).__spiel = { stand: () => stand, spieler, welt, zustand: () => zustand, kamera };
+if (SCHNELL) {
+  (window as any).__spiel = {
+    stand: () => stand,
+    spieler,
+    welt,
+    sicht,
+    kamera,
+    zustand: () => zustand,
+    stufe: () => stufe,
+    /** Stellt die Spielwelt um so viele Sekunden vor, ohne jedes Bild zu zeichnen. */
+    vor: (sek: number) => {
+      for (let t = 0; t < sek; t += 0.05) {
+        versatz += 50;
+        schritt(0.05);
+      }
+    },
+  };
+}

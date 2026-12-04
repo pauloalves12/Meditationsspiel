@@ -12,12 +12,15 @@ Dies ist **Stufe 1: Das Nebeltal**, die erste von sieben geplanten Landschaften.
 - Acht Dinge, die man mit Licht wecken kann
 - Die Fährfrau mit vier Gesprächen, die sich über die Besuche entwickeln
 - Das Wegbuch mit vier Lektionen und je einer Übung für den Alltag
-- Der Abschluss: Die Fähre legt ab, der Flüsterwald erscheint am anderen Ufer
+- Der Abschluss: Man steigt zur Fährfrau ins Boot und fährt mit ihr über den See, dem Flüsterwald entgegen. Danach bringt die Fähre einen zurück ins erwachte Tal.
+- Weiches Licht mit Schatten, Dunst und Sonnenschein, bewegtes Gras, Bach und See mit Spiegelung
 - Spielstand im Browser des Geräts, kein Konto, keine Daten auf einem Server
 
 ## Steuerung
 
-- **Gehen:** auf den Boden tippen oder klicken, am Computer auch mit den Pfeiltasten oder WASD
+- **Gehen:** auf den Boden tippen oder klicken, am Computer auch mit den Pfeiltasten oder WASD (immer in Blickrichtung)
+- **Umsehen:** mit der Maus oder einem Finger über das Bild ziehen, dann dreht und neigt sich die Sicht
+- **Näher und weiter:** Mausrad oder zwei Finger auseinander- und zusammenziehen
 - **Handeln:** den Knopf am unteren Rand antippen, am Computer auch mit der Eingabetaste
 - **Atmen (mit offenen Augen):** beim Einatmen gedrückt halten, beim Ausatmen loslassen (Finger, Maus oder Leertaste). Oder einfach zuschauen, dann atmet die Welt in einem ruhigen Takt.
 
@@ -32,13 +35,27 @@ npm run build:single # alles in einer einzigen HTML-Datei nach dist-single/
 
 Zum Ausprobieren ohne Wartezeit: `?schnell` an die Adresse hängen, dann dauert eine Minute zwei Sekunden. Derselbe Testmodus lässt sich auch auf dem Startbildschirm einschalten.
 
+## Grafik
+
+Das Spiel kennt drei Stufen: Einfach, Mittel und Hoch. In der Einstellung «Automatisch» beginnt es je nach Gerät und schaltet von selbst eine Stufe zurück, wenn das Bild ruckelt. Im Wegbuch lässt sich die Stufe fest wählen. Zum Testen erzwingt `?q=0`, `?q=1` oder `?q=2` eine Stufe.
+
+| Stufe | Was sie zeigt |
+| --- | --- |
+| Einfach | Ohne Nachbearbeitung und ohne Schatten, weniger Gras, geringere Auflösung |
+| Mittel | Schatten, weicher Schein um helle Stellen, Randabdunklung, feines Korn |
+| Hoch | Wie Mittel, dazu volles Gras, volle Auflösung und am Computer stärkere Kantenglättung |
+
 ## Aufbau
 
 | Datei | Inhalt |
 | --- | --- |
 | `src/content.ts` | Alle Texte und Spielwerte: Übungen, Lektionen, Gespräche, Kosten |
-| `src/world.ts` | Die Landschaft, im Code erzeugt, mit eigener Schattierung für Schlafen und Erwachen |
-| `src/main.ts` | Spielablauf: Wandern, Meditation, Wecken, Begegnung, Abschluss |
+| `src/world.ts` | Die Landschaft, im Code erzeugt: Gelände, Pflanzen, Wasser, Brücke, Steg, Ferne, Licht |
+| `src/material.ts` | Gemeinsame Schattierung: Schlafen und Erwachen, Nebel, Himmel, kleine Lichter |
+| `src/figuren.ts` | Wanderfigur, Fährfrau und Boot |
+| `src/geo.ts` | Werkzeuge zum Formen, Färben und Zusammenfügen von Körpern |
+| `src/nachbild.ts` | Nachbearbeitung des Bildes |
+| `src/main.ts` | Spielablauf: Wandern, Kamera, Meditation, Wecken, Begegnung, Abschluss |
 | `src/audio.ts` | Klangwelt und Gong, im Browser erzeugt |
 | `src/save.ts` | Spielstand |
 
