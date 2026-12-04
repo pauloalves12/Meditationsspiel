@@ -31,7 +31,7 @@ Alles wird im Code erzeugt, es gibt keine Bild-, Modell- oder Tondateien. Die Da
 - **Schlafen und Erwachen** (`src/material.ts`): Jedes Material der Welt kommt aus `wachMaterial` oder `eigenMaterial` und liest dieselben gemeinsamen Werte `u`. `uFlecken` ist eine Liste von Kreisen (Ort, Radius, Stärke), in denen die Welt wach ist, `uGlobal` der Gesamtfortschritt von 0 bis 1. Schlafend heisst entsättigt, dunkler, dichter Nebel. Ein Ding wecken heisst nur: seinen Fleck weich auf 1 fahren (`Welt.setzeGeweckt`).
 - **Kleine Lichter** (`uLichter`): Laternen, Funke und Bootslaterne beleuchten ihre Umgebung im Material, ohne echte Lichtquellen.
 - **Nebel und Himmel**: Der Nebel hat einen Startabstand, fällt mit der Höhe ab und geht in der Ferne in die Himmelsfarbe über. Dadurch wirken Berge bläulich und der Gipfel ragt aus dem Nebel.
-- **Rauschen**: `weichRausch` (mit Gefälle) und `wolkig` für alles, was grossflächig sichtbar ist. Das einfache `rausch` hat ein sichtbares Raster und ist nur für feine Körnung geeignet.
+- **Rauschen**: `weichRausch` (mit Gefälle), `wolkig` und `weich` (Werte von 0 bis 1, direkter Ersatz für `rausch`). Das einfache `rausch` hat ein sichtbares Raster und wird in den Schattierungen nur noch für den Umriss der Waldspiegelung gebraucht.
 - **Figuren** (`src/figuren.ts`): `baueKopf` (Gesicht, Augen einzeln zum Blinzeln), `Glied` (Arm oder Bein mit zwei Knochen, man gibt nur Wurzel, Ziel und Beugerichtung an), `rockFall` (Rock, der sich beim Sitzen legt). Haltungen sind Mischungen aus Zielpunkten für Stehen, Gehen und Sitzen.
 - **Ablauf** (`src/main.ts`): Zustände `frei`, `tafel`, Meditation, Rückkehr, Finale. Die Kamera kreist frei (`sicht`), mit eigenen Einstellungen für Gespräch, Meditation und Finale.
 - **Grafikstufen**: 0 ohne Schatten und Nachbearbeitung, 1 und 2 mit. Automatik schaltet bei Ruckeln zurück.
@@ -70,7 +70,7 @@ Das dritte Argument nach der Grösse ist die Grafikstufe, `-` steht für einen l
 
 ## Stolpersteine
 
-- **Raster im Rauschen:** Werterauschen mit Schwellen oder als Grundlage für Wellen zeigt gerade Linien. Für Wasser, Wolken und alles Grossflächige `weichRausch` und `wolkig` nehmen.
+- **Raster im Rauschen:** Werterauschen zeigt gerade Linien und Kacheln, im Grossen (See, Wolken) wie im Kleinen (Bach, Weg, Kiesel, aus der Nähe gut sichtbar). In Schattierungen immer `weich`, `weichRausch` oder `wolkig` nehmen, nie `rausch`.
 - **Nebel und Silhouetten:** Ferne Dinge müssen gleich stark im Nebel liegen wie das, was hinter ihnen steht, sonst schneiden sie harte Zacken heraus.
 - **Begehbare Bauten:** Brücke und Steg sind eigene Flächen in `bodenHoehe`. Jede neue begehbare Konstruktion (Wurzelsteg, Stufen, Trittsteine) braucht dasselbe, sonst versinkt die Figur.
 - **Zusammengefügte Körper:** `verbinde` in `geo.ts` verwenden, es gleicht die Körper vorher an.

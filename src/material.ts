@@ -47,6 +47,10 @@ vec3 weichRausch(vec2 p) {
     va + u.x * (vb - va) + u.y * (vc - va) + u.x * u.y * k,
     ga + u.x * (gb - ga) + u.y * (gc - ga) + u.x * u.y * (ga - gb - gc + gd) + du * (u.yx * k + vec2(vb, vc) - va));
 }
+// Wie rausch (Werte von 0 bis 1), aber ohne sichtbares Raster
+float weich(vec2 p) {
+  return clamp(0.5 + weichRausch(p).x, 0.0, 1.0);
+}
 // Mehrere Lagen davon, jede gedreht und feiner als die vorige. Ergebnis etwa -0.5 bis 0.5
 float wolkig(vec2 p) {
   float s = 0.0, a = 0.5;
@@ -218,7 +222,7 @@ const fragmentFarbe = (zusatz: string) => /* glsl */ `
 float wach = max(uImmer, wachAn(vWelt.xz));
 if (uDetail > 0.0) {
   float grob = fbm(vWelt.xz * 0.5);
-  float fein = rausch(vWelt.xz * 4.5);
+  float fein = weich(vWelt.xz * 4.5);
   diffuseColor.rgb *= 1.0 + uDetail * ((grob - 0.5) * 0.6 + (fein - 0.5) * 0.2);
 }
 ${zusatz}

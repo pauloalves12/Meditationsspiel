@@ -164,16 +164,18 @@ const bodenZusatz = (karte: THREE.Texture): Zusatz => ({
   farbe: /* glsl */ `
     vec4 karte = texture2D(uKarte, (vWelt.xz - vec2(-44.0, -52.0)) / vec2(88.0, 104.0));
     float rGrob = fbm(vWelt.xz * 0.9);
-    float rFein = rausch(vWelt.xz * 5.0);
+    float rFein = weich(vWelt.xz * 5.0);
     float wegD = karte.r * 4.0 + (rGrob - 0.5) * 0.9 + (rFein - 0.5) * 0.25;
     float bachD = karte.g * 4.0 + (rGrob - 0.5) * 0.6;
     float bett = 1.0 - smoothstep(0.75, 1.5, bachD);
-    diffuseColor.rgb = mix(diffuseColor.rgb, ${glsl('#6f6a5c')} * (0.75 + 0.5 * rausch(vWelt.xz * 7.0)), bett * 0.92);
+    if (bett > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, ${glsl('#6f6a5c')} * (0.75 + 0.5 * weich(vWelt.xz * 7.0)), bett * 0.92);
     diffuseColor.rgb = mix(diffuseColor.rgb, ${glsl('#6b5236')}, (1.0 - smoothstep(0.85, 1.75, wegD)) * 0.5);
     float weg = 1.0 - smoothstep(0.68, 1.0, wegD);
     diffuseColor.rgb = mix(diffuseColor.rgb, ${glsl('#c4a878')} * (0.84 + 0.3 * rFein), weg);
-    float kiesel = smoothstep(0.74, 0.82, rausch(vWelt.xz * 12.0)) * max(weg, bett);
-    diffuseColor.rgb = mix(diffuseColor.rgb, ${glsl('#b5ad9f')}, kiesel * 0.55);
+    if (max(weg, bett) > 0.0) {
+      float kiesel = smoothstep(0.74, 0.82, weich(vWelt.xz * 12.0)) * max(weg, bett);
+      diffuseColor.rgb = mix(diffuseColor.rgb, ${glsl('#b5ad9f')}, kiesel * 0.55);
+    }
   `,
 });
 
@@ -267,7 +269,7 @@ void main() {
   float glanz = pow(sonne, 900.0) * 1.0 + pow(sonne, 90.0) * 0.045;
   c += mix(vec3(0.2, 0.21, 0.23), vec3(5.2, 3.9, 2.1), uGlobal) * glanz;
   // Schaum, wo das Wasser ans Ufer läuft
-  float welle = rausch(p * 2.4 + vec2(t * 0.2, -t * 0.15));
+  float welle = weich(p * 2.4 + vec2(t * 0.2, -t * 0.15));
   float saum = 0.2 + 0.07 * sin(t * 0.7 + p.x * 0.5 + p.y * 0.3);
   float schaum = (1.0 - smoothstep(0.04, saum, tiefe + (welle - 0.5) * 0.1)) * smoothstep(0.0, 0.03, tiefe);
   c = mix(c, mix(vec3(0.36, 0.39, 0.44), vec3(0.95, 0.97, 0.95), max(w, uGlobal)), schaum * 0.6);
@@ -287,8 +289,8 @@ void main() {
   float w = wachAn(vWelt.xz);
   float hell = max(w, uGlobal);
   float mitte = smoothstep(0.0, 0.28, vUv.x) * (1.0 - smoothstep(0.72, 1.0, vUv.x));
-  float fl = rausch(vec2(vUv.x * 5.0, vUv.y * 70.0 - uZeit * 1.7));
-  float fl2 = rausch(vec2(vUv.x * 9.0 + 3.0, vUv.y * 150.0 - uZeit * 2.8));
+  float fl = weich(vec2(vUv.x * 5.0, vUv.y * 70.0 - uZeit * 1.7));
+  float fl2 = weich(vec2(vUv.x * 9.0 + 3.0, vUv.y * 150.0 - uZeit * 2.8));
   vec3 c = mix(vec3(0.03, 0.2, 0.25), vec3(0.1, 0.42, 0.46), fl);
   c = mix(vec3(0.1, 0.12, 0.15), c, hell);
   // helle Fäden, wo das Wasser schnell fliesst, und Schaum am Rand
