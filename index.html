@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <meta name="theme-color" content="#8c96a5" />
+    <title>Der stille Weg</title>
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <canvas id="buehne"></canvas>
+
+    <div id="dunkel"></div>
+
+    <div id="kopf" class="aus">
+      <button id="licht" class="pille" aria-label="Dein Licht"><span class="funke"></span><span id="lichtZahl">0</span> Licht</button>
+      <div class="rechts">
+        <button id="wegbuchKnopf" class="pille">Wegbuch</button>
+        <button id="tonKnopf" class="pille rund" aria-label="Ton an oder aus">♪</button>
+      </div>
+    </div>
+
+    <div id="hinweis" class="aus"></div>
+    <button id="handlung" class="aus"></button>
+
+    <div id="anleitung" class="aus"></div>
+    <button id="beenden" class="aus">Beenden</button>
+
+    <div id="start" class="schleier">
+      <div class="karte mitte">
+        <p class="klein">Stufe 1 · Das Nebeltal</p>
+        <h1>Der stille Weg</h1>
+        <p id="startText">Du erwachst in einem grauen Tal. Mit jedem Atemzug, den du hier in Stille verbringst, kehrt etwas Licht zurück.</p>
+        <button id="beginnen" class="haupt">Beginnen</button>
+        <p class="fein">Dieses Spiel ersetzt keine Therapie. Wenn beim Meditieren unangenehme Gefühle auftauchen, darfst du jederzeit die Augen öffnen und aufhören.</p>
+        <button id="neu" class="text aus">Von vorne beginnen</button>
+      </div>
+    </div>
+
+    <div id="tafel" class="schleier aus"><div class="karte" id="tafelInhalt"></div></div>
+
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
