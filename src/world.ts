@@ -66,6 +66,8 @@ export function hoehe(x: number, z: number): number {
 
 export function begehbar(x: number, z: number): boolean {
   if (Math.abs(x) > 33 || z > 42 || z < -38) return false;
+  // Nur am See versperrt Wasser den Weg. Senken im Tal bleiben begehbar.
+  if (z > -29) return true;
   return hoehe(x, z) > WASSER_Y + 0.12;
 }
 

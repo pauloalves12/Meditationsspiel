@@ -30,7 +30,7 @@ npm run build        # Auslieferung nach dist/
 npm run build:single # alles in einer einzigen HTML-Datei nach dist-single/
 ```
 
-Zum Ausprobieren ohne Wartezeit: `?schnell` an die Adresse hängen, dann dauert eine Minute sechs Sekunden.
+Zum Ausprobieren ohne Wartezeit: `?schnell` an die Adresse hängen, dann dauert eine Minute zwei Sekunden. Derselbe Testmodus lässt sich auch auf dem Startbildschirm einschalten.
 
 ## Aufbau
 

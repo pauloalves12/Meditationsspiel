@@ -12,6 +12,7 @@ export interface Spielstand {
   ort: number[];
   fertig: boolean;
   ton: boolean;
+  test: boolean; // Testmodus: eine Minute dauert zwei Sekunden
 }
 
 const SCHLUESSEL = 'der-stille-weg-v1';
@@ -29,6 +30,7 @@ export function neuerStand(): Spielstand {
     ort: [0, 0],
     fertig: false,
     ton: true,
+    test: false,
   };
 }
 

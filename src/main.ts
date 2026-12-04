@@ -13,8 +13,10 @@ import {
 THREE.ColorManagement.enabled = false;
 
 const param = new URLSearchParams(location.search);
-const SCHNELL = param.has('schnell'); // zum Ausprobieren: eine Minute dauert sechs Sekunden
-const SEK_PRO_MIN = SCHNELL ? 6 : 60;
+const SCHNELL = param.has('schnell'); // schaltet den Testmodus über die Adresse ein
+/** Im Testmodus dauert eine Minute zwei Sekunden. */
+const testmodus = () => SCHNELL || stand.test;
+const sekProMin = () => (testmodus() ? 2 : 60);
 const mobil = matchMedia('(pointer: coarse)').matches || innerWidth < 700;
 
 // ---------- Grundgerüst ----------
@@ -133,6 +135,19 @@ if (hatFortschritt) {
   zeige($('neu'), true);
 }
 
+const testKnopf = $('testKnopf'), testMarke = $('testMarke');
+function zeigeTest(): void {
+  testKnopf.textContent = stand.test ? 'Testmodus ist an: 1 Minute dauert 2 Sekunden. Ausschalten' : 'Testmodus einschalten';
+  zeige(testMarke, testmodus() && zustand !== 'start');
+}
+testKnopf.addEventListener('click', () => {
+  stand.test = !stand.test;
+  speichern(stand);
+  zeigeTest();
+});
+
+zeigeTest();
+
 let neuBestaetigt = false;
 $('neu').addEventListener('click', () => {
   if (!neuBestaetigt) {
@@ -151,6 +166,7 @@ $('beginnen').addEventListener('click', () => {
   zeige($('start'), false);
   zeige(kopf, true);
   zustand = 'frei';
+  zeigeTest();
   const heute = new Date().toDateString();
   if (!hatFortschritt) {
     hinweis(mobil ? 'Tippe auf den Boden, um zu gehen. Folge dem Weg zur Lichtsäule.' : 'Klicke auf den Boden oder nutze die Pfeiltasten, um zu gehen. Folge dem Weg zur Lichtsäule.', 10);
@@ -388,7 +404,7 @@ function starteMeditation(ort: number, uebung: Uebung): void {
   spieler.z = ORTE[ort].z;
   spieler.ziel = null;
   med = {
-    ort, minuten: wahlMinuten, zu: wahlZu, start: performance.now(), dauer: wahlMinuten * SEK_PRO_MIN, uebung,
+    ort, minuten: wahlMinuten, zu: wahlZu, start: performance.now(), dauer: wahlMinuten * sekProMin(), uebung,
     zeile: -2, atem: 0, steigt: true, gedrueckt: false, letzteEingabe: -1e9, letzteBlume: 0, blumen: 0, fertig: false,
   };
   if (stand.ort[ort] === 0) welt.setzeOrt(ort, 5, 1);
@@ -473,7 +489,7 @@ function beendeMeditation(voll: boolean): void {
   const m = med!;
   if (m.fertig) return;
   m.fertig = true;
-  const minuten = voll ? m.minuten : (performance.now() - m.start) / 1000 / SEK_PRO_MIN;
+  const minuten = voll ? m.minuten : (performance.now() - m.start) / 1000 / sekProMin();
   klang.gong();
   if (m.zu && voll) {
     setTimeout(() => klang.gong(0.8), 2600);
@@ -753,7 +769,7 @@ function bild(): void {
   if (zustand === 'meditation' && med) taktMeditation(dt, jetzt);
   if (zustand === 'rueckkehr') {
     rueckkehr.t += dt;
-    if (rueckkehr.t > (SCHNELL ? 4 : 7.5)) zeigeErgebnis();
+    if (rueckkehr.t > (testmodus() ? 4 : 7.5)) zeigeErgebnis();
   }
   if (zustand === 'finale' || (finaleT > 0 && finaleT < 19)) taktFinale(dt);
   taktSpieler(dt);
