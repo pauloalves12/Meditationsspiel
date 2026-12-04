@@ -150,8 +150,12 @@ function zeigeLicht(puls = false): void {
 }
 
 /** Zeigt eine Tafel. Knöpfe mit data-a rufen die passende Handlung auf. */
+/** Läuft gerade ein Gespräch mit der Fährfrau? Dann rückt die Kamera nah an die beiden heran. */
+let imGespraech = false;
+
 function tafel(html: string, handlungen: Record<string, (el: HTMLElement) => void> = {}, unten = false): void {
   tafelEl.classList.toggle('unten', unten);
+  imGespraech = unten;
   zustand = 'tafel';
   spieler.ziel = null;
   tafelInhalt.innerHTML = html;
@@ -166,6 +170,7 @@ function tafel(html: string, handlungen: Record<string, (el: HTMLElement) => voi
 
 function schliesseTafel(): void {
   zeige(tafelEl, false);
+  imGespraech = false;
   zustand = 'frei';
 }
 
@@ -790,7 +795,7 @@ function beendeFinale(): void {
 // ---------- Eingabe ----------
 // Tippen oder klicken: dorthin gehen. Ziehen: sich umsehen. Zwei Finger oder Mausrad: näher und weiter.
 
-const sicht = { winkel: 0, neigung: 0.46, abstand: 11.8 };
+const sicht = { winkel: 0, neigung: 0.46, abstand: 10.4 };
 const strahl = new THREE.Raycaster();
 const tasten = new Set<string>();
 const zeiger = new Map<number, { x: number; y: number }>();
@@ -807,7 +812,7 @@ function setzeZiel(px: number, py: number): void {
 }
 
 const zoome = (faktor: number): void => {
-  sicht.abstand = klemme(sicht.abstand * faktor, 4.5, 26);
+  sicht.abstand = klemme(sicht.abstand * faktor, 3.2, 26);
 };
 
 canvas.addEventListener('pointerdown', (e) => {
@@ -941,7 +946,7 @@ function taktSpieler(dt: number): void {
     spieler.y += (boden - spieler.y) * Math.min(1, dt * 14);
   }
   const sitzt = zustand === 'meditation' || zustand === 'rueckkehr' || (finale !== null && finale.t > 4.1);
-  spieler.sitz += ((sitzt ? (finale ? 0.7 : 1) : 0) - spieler.sitz) * Math.min(1, dt * 2.5);
+  spieler.sitz += ((sitzt ? 1 : 0) - spieler.sitz) * Math.min(1, dt * 2.5);
   // Beim Meditieren sitzt die Figur auf dem Stein, nicht darin
   figur.gruppe.position.set(spieler.x, spieler.y + (finale ? 0 : spieler.sitz * 0.16), spieler.z);
   figur.gruppe.rotation.y = spieler.dreh;
@@ -953,6 +958,9 @@ const kamOrt = new THREE.Vector3(0, 10, 46), kamBlick = new THREE.Vector3(0, 2, 
 const zielOrt = new THREE.Vector3(), zielBlick = new THREE.Vector3();
 const fokus = new THREE.Vector3(spieler.x, spieler.y, spieler.z), hilf = new THREE.Vector3();
 let freiSeit = 0, springeKamera = false, sichtFrei = 1;
+let festeKamera: number[] | null = null;
+/** Nur zum Prüfen: Schrittstellung (0 = steht), Sitzen und Bank fest vorgeben */
+let testHaltung: number[] | null = null;
 
 function taktKamera(dt: number, zeit: number): void {
   const hoch = kamera.aspect < 0.8 ? 1.2 : 1;
@@ -961,7 +969,7 @@ function taktKamera(dt: number, zeit: number): void {
   else fokus.lerp(hilf, 1 - Math.exp(-dt * 7));
   const p = fokus;
   const sw = Math.sin(sicht.winkel), cw = Math.cos(sicht.winkel);
-  const frei = (zustand === 'frei' || zustand === 'tafel') && !finale;
+  const frei = (zustand === 'frei' || zustand === 'tafel') && !finale && !imGespraech;
   freiSeit = frei ? freiSeit + dt : 0;
   let rate = 2.6;
   if (zustand === 'start') {
@@ -979,6 +987,17 @@ function taktKamera(dt: number, zeit: number): void {
       zielBlick.set(b.x + 1.5, 1.0, b.z - 5);
     }
     rate = 2.2;
+  } else if (imGespraech) {
+    // Über die Schulter der Wanderfigur auf die Fährfrau. Sie steht in der oberen Bildhälfte, über der Sprechkarte.
+    const f = welt.faehrfrau.gruppe.position;
+    let dx = p.x - f.x, dz = p.z - f.z;
+    const l = Math.hypot(dx, dz) || 1;
+    dx /= l;
+    dz /= l;
+    const ab = Math.max(l, 1.7) + 2.5 * hoch, seite = kamera.aspect < 0.8 ? 1.5 : 2.2;
+    zielOrt.set(f.x + dx * ab - dz * seite, f.y + 1.9, f.z + dz * ab + dx * seite);
+    zielBlick.set(f.x + dx * 0.55, f.y + 0.4, f.z + dz * 0.55);
+    rate = 2.4;
   } else if (zustand === 'meditation') {
     const w = sicht.winkel + Math.sin(zeit * 0.04) * 0.55;
     zielOrt.set(p.x + Math.sin(w) * 9.5 * hoch, p.y + 4.4, p.z + Math.cos(w) * 9.5 * hoch);
@@ -1008,6 +1027,11 @@ function taktKamera(dt: number, zeit: number): void {
   if (kamOrt.y < boden) kamOrt.y = boden;
   kamera.position.copy(kamOrt);
   kamera.lookAt(kamBlick);
+  // Nur zum Prüfen: feste Kamera aus dem Testzugang
+  if (festeKamera) {
+    kamera.position.fromArray(festeKamera, 0);
+    kamera.lookAt(festeKamera[3], festeKamera[4], festeKamera[5]);
+  }
 }
 
 // ---------- Hauptschleife ----------
@@ -1036,7 +1060,11 @@ function schritt(dt: number): void {
   ring.position.set(spieler.x, spieler.y + 0.25, spieler.z);
   ring.scale.setScalar(1.4 + 2.6 * (med ? med.atem : 0));
   const puls = 0.9 + 0.35 * atem * (med ? 1.6 : 0.4);
-  figur.takt(dt, zeit, spieler.geht, spieler.schritt, spieler.sitz, funkeGroesse() * puls);
+  // Im Boot sitzt die Figur auf der Bank, sonst im Schneidersitz
+  // Aus der Nähe leuchtet der Schein des Funkens schwächer, damit er die Figuren nicht überstrahlt
+  const nah = klemme((kamera.position.distanceTo(figur.funkeOrt) - 2) / 6.5, 0.2, 1);
+  if (testHaltung) figur.takt(dt, zeit, testHaltung[0] > 0, testHaltung[0], testHaltung[1], funkeGroesse() * puls, testHaltung[2], nah);
+  else figur.takt(dt, zeit, spieler.geht, spieler.schritt, spieler.sitz, funkeGroesse() * puls, finale ? 1 : 0, nah);
   welt.setzeFunke(figur.funkeOrt, 4.6 + funkeGroesse() * 1.3, 0.75 * puls);
 
   // Die Fähre schaukelt leicht, und die Fährfrau schaut der Wanderfigur nach
@@ -1046,6 +1074,8 @@ function schritt(dt: number): void {
     b.rotation.z = Math.sin(zeit * 0.7) * 0.012;
     const dx = spieler.x - f.position.x, dz = spieler.z - f.position.z;
     if (Math.hypot(dx, dz) < 9) f.rotation.y = dreheZu(f.rotation.y, Math.atan2(dx, dz), dt * 2.5);
+    // Im Gespräch wendet sich die Wanderfigur ihr zu
+    if (imGespraech) spieler.dreh = dreheZu(spieler.dreh, Math.atan2(-dx, -dz), dt * 5);
   }
   welt.faehrfrau.takt(dt, zeit, frauGeht, frauStakt);
 
@@ -1090,6 +1120,13 @@ if (SCHNELL) {
     kamera,
     zustand: () => zustand,
     stufe: () => stufe,
+    /** Stellt die Kamera fest: Ort (x, y, z) und Blickpunkt (x, y, z). Ohne Angabe folgt sie wieder der Figur. */
+    kameraFest: (werte: number[] | null) => void (festeKamera = werte),
+    haltung: (werte: number[] | null) => void (testHaltung = werte),
+    frau: (geht: boolean, stakt: boolean) => {
+      frauGeht = geht;
+      frauStakt = stakt;
+    },
     /** Stellt die Spielwelt um so viele Sekunden vor, ohne jedes Bild zu zeichnen. */
     vor: (sek: number) => {
       for (let t = 0; t < sek; t += 0.05) {

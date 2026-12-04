@@ -191,8 +191,10 @@ void main() {
   // Wolken: schlafend eine geschlossene Decke, erwacht einzelne helle Bänke
   float hy = max(r.y, 0.0);
   vec2 p = r.xz / (hy + 0.14) * 0.9 + vec2(uZeit * 0.004, uZeit * 0.0015);
-  float n = fbm(p * 1.4) * 0.75 + fbm(p * 3.7 + 11.0) * 0.25;
-  float decke = mix(smoothstep(0.22, 0.62, n), smoothstep(0.5, 0.74, n), uGlobal);
+  // leicht verbogen, damit die Bänke nicht gleichförmig wirken
+  p += 0.45 * vec2(weichRausch(p * 0.6 + 3.1).x, weichRausch(p * 0.6 - 7.7).x);
+  float n = 0.5 + 1.05 * wolkig(p * 1.1);
+  float decke = mix(smoothstep(0.22, 0.62, n), smoothstep(0.54, 0.8, n), uGlobal);
   decke *= smoothstep(0.015, 0.16, r.y);
   float dick = smoothstep(0.45, 0.85, n);
   vec3 wolke = mix(vec3(0.27, 0.3, 0.36) * mix(1.15, 0.8, dick), vec3(1.0, 0.95, 0.9) * mix(1.15, 0.78, dick), uGlobal);
@@ -218,12 +220,10 @@ uniform float uZeit;
 uniform sampler2D uTiefe;
 varying vec3 vWelt;
 ${KOPF}
-// Höhe der kleinen Wellen: lang gezogene Kämme, die quer zum Wind laufen, darüber feines Gekräusel
-float wellen(vec2 p, float t) {
-  vec2 a = vec2(p.x * 0.42 + p.y * 0.2, p.y * 1.15 - p.x * 0.27);
-  vec2 b = vec2(p.x * 1.2 - p.y * 0.55, p.y * 2.9 + p.x * 0.8);
-  return rausch(a + vec2(t * 0.06, t * 0.2)) + 0.4 * rausch(b + vec2(-t * 0.1, t * 0.36));
-}
+// Die Wellen liegen in drei Lagen: lange Kämme quer zum Wind, kürzere dazwischen, feines Gekräusel
+const mat2 W1 = mat2(0.42, -0.27, 0.2, 1.15);
+const mat2 W2 = mat2(1.2, 0.8, -0.55, 2.9);
+const mat2 W3 = mat2(3.1, 2.2, -2.6, 4.3);
 void main() {
   vec2 p = vWelt.xz;
   float boden = texture2D(uTiefe, (p - vec2(-96.0, -160.0)) / 192.0).r * 6.0 - 3.0;
@@ -235,9 +235,12 @@ void main() {
   float t = uZeit;
   // Die Wellen stören die Spiegelrichtung. In der Ferne wird der See ruhiger, damit nichts flimmert.
   float ruhe = 1.0 / (1.0 + d * 0.035);
-  float h0 = wellen(p, t);
-  vec2 gef = vec2(wellen(p + vec2(0.14, 0.0), t), wellen(p + vec2(0.0, 0.14), t)) - h0;
-  vec2 neig = gef * (0.62 * ruhe);
+  vec3 wa = weichRausch(W1 * p + vec2(t * 0.06, t * 0.2));
+  vec3 wb = weichRausch(W2 * p + vec2(-t * 0.1, t * 0.36));
+  vec3 wc = weichRausch(W3 * p + vec2(t * 0.45, -t * 0.3));
+  vec2 gef = wa.yz * W1 + 0.45 * (wb.yz * W2);
+  vec2 gefFein = wc.yz * W3 * ruhe;
+  vec2 neig = (gef + 0.12 * gefFein) * (0.05 * ruhe);
   vec3 n = normalize(vec3(-neig.x, 1.0, -neig.y));
   vec3 r = reflect(v, n);
   r.y = abs(r.y) + 0.015;
@@ -257,8 +260,8 @@ void main() {
   vec3 c = mix(flach, tief, smoothstep(0.0, 1.5, tiefe));
   c = mix(c, spiegel, fres);
   // Sonnenglanz: viele kleine Funken auf feinem Gekräusel statt eines grossen Flecks
-  vec2 fein = vec2(rausch(p * 5.3 + vec2(t * 0.5, -t * 0.42)), rausch(p * 5.3 + vec2(9.1 - t * 0.46, 2.7 + t * 0.5))) - 0.5;
-  vec3 nf = normalize(vec3(-neig.x * 1.3 + fein.x * 0.2 * ruhe, 1.0, -neig.y * 1.3 + fein.y * 0.2 * ruhe));
+  vec2 funken = neig * 1.3 + gefFein * (0.02 * ruhe);
+  vec3 nf = normalize(vec3(-funken.x, 1.0, -funken.y));
   vec3 rf = reflect(v, nf);
   float sonne = max(dot(rf, uSonne), 0.0);
   float glanz = pow(sonne, 900.0) * 1.0 + pow(sonne, 90.0) * 0.045;
@@ -1234,15 +1237,28 @@ export class Welt {
     }
 
     // Vögel über dem Hain
+    // Jeder Flügel hat einen Knick wie bei einer Möwe, der Rumpf ist ein schmaler Keil. Flugrichtung ist -z.
     const fluegel = new THREE.BufferGeometry();
-    fluegel.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0.13, 0, 0, -0.13, 0.6, 0, -0.04], 3));
+    fluegel.setAttribute('position', new THREE.Float32BufferAttribute([
+      0, 0, -0.1, 0, 0, 0.09, 0.3, 0.07, -0.02,
+      0, 0, 0.09, 0.3, 0.07, 0.07, 0.3, 0.07, -0.02,
+      0.3, 0.07, -0.02, 0.3, 0.07, 0.07, 0.62, 0, 0.1,
+    ], 3));
     fluegel.computeVertexNormals();
-    const vm = wachMaterial({ farbe: '#343846', immer: 1, side: THREE.DoubleSide, normalOben: true });
+    const rumpf = new THREE.BufferGeometry();
+    rumpf.setAttribute('position', new THREE.Float32BufferAttribute([
+      0, 0.02, -0.2, -0.045, 0, 0, 0.045, 0, 0,
+      -0.045, 0, 0, 0, 0.01, 0.24, 0.045, 0, 0,
+      -0.045, 0, 0, 0.045, 0, 0, 0, -0.04, 0.02,
+    ], 3));
+    rumpf.computeVertexNormals();
+    const vm = wachMaterial({ farbe: '#f4f1ea', immer: 1, side: THREE.DoubleSide, normalOben: true });
+    const vmRumpf = wachMaterial({ farbe: '#cfd3da', immer: 1, side: THREE.DoubleSide, normalOben: true });
     for (let i = 0; i < 7; i++) {
       const g = new THREE.Group();
       const l = new THREE.Mesh(fluegel, vm), re = new THREE.Mesh(fluegel, vm);
       re.scale.x = -1;
-      g.add(l, re);
+      g.add(l, re, new THREE.Mesh(rumpf, vmRumpf));
       g.visible = false;
       this.scene.add(g);
       this.voegel.push({ g, r: 6 + r() * 8, h: 8 + r() * 5, p: r() * 6.28, v: 0.25 + r() * 0.2 });

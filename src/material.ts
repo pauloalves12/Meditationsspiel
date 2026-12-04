@@ -31,14 +31,40 @@ float rausch(vec2 p) {
   f = f * f * (3.0 - 2.0 * f);
   return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x), mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x), f.y);
 }
-float fbm(vec2 p) {
+vec2 richtung(vec2 i) {
+  float h = hash21(i) * 6.2831853;
+  return vec2(cos(h), sin(h));
+}
+// Weiches Rauschen ohne sichtbares Raster, auch nicht im Gefälle. x = Wert (etwa -0.6 bis 0.6), yz = Gefälle
+vec3 weichRausch(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  vec2 du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
+  vec2 ga = richtung(i), gb = richtung(i + vec2(1.0, 0.0)), gc = richtung(i + vec2(0.0, 1.0)), gd = richtung(i + vec2(1.0, 1.0));
+  float va = dot(ga, f), vb = dot(gb, f - vec2(1.0, 0.0)), vc = dot(gc, f - vec2(0.0, 1.0)), vd = dot(gd, f - vec2(1.0, 1.0));
+  float k = va - vb - vc + vd;
+  return vec3(
+    va + u.x * (vb - va) + u.y * (vc - va) + u.x * u.y * k,
+    ga + u.x * (gb - ga) + u.y * (gc - ga) + u.x * u.y * (ga - gb - gc + gd) + du * (u.yx * k + vec2(vb, vc) - va));
+}
+// Mehrere Lagen davon, jede gedreht und feiner als die vorige. Ergebnis etwa -0.5 bis 0.5
+float wolkig(vec2 p) {
   float s = 0.0, a = 0.5;
-  for (int i = 0; i < 4; i++) {
-    s += a * rausch(p);
-    p = p * 2.03 + 17.1;
+  for (int i = 0; i < 5; i++) {
+    s += a * weichRausch(p).x;
+    p = mat2(1.616, 1.212, -1.212, 1.616) * p + 19.7;
     a *= 0.5;
   }
   return s;
+}
+float fbm(vec2 p) {
+  float s = 0.0, a = 0.5;
+  for (int i = 0; i < 4; i++) {
+    s += a * weichRausch(p).x;
+    p = mat2(1.616, 1.212, -1.212, 1.616) * p + 19.7;
+    a *= 0.5;
+  }
+  return clamp(0.5 + 1.1 * s, 0.0, 1.0);
 }
 `;
 
@@ -86,8 +112,12 @@ vec3 nebel(vec3 farbe, vec3 welt, float w, float skala) {
   float dichte = uNebelDichte * skala * (1.0 - 0.45 * w);
   float tief = mix(0.3, 1.0, exp(-max(welt.y, 0.0) * 0.05));
   float f = 1.0 - exp(-d * d * dichte * dichte * tief);
-  float s = pow(max(dot(v / max(weit, 0.001), uSonne), 0.0), 5.0);
-  return mix(farbe, mix(uNebelFarbe, uNebelSonne, s), f);
+  vec3 r = v / max(weit, 0.001);
+  float s = pow(max(dot(r, uSonne), 0.0), 5.0);
+  vec3 dunst = mix(uNebelFarbe, uNebelSonne, s);
+  // Im erwachten Tal nimmt die Ferne die Farbe des Himmels an: Berge werden nach oben hin blau statt bleich
+  dunst = mix(dunst, himmelGrund(r), smoothstep(0.03, 0.3, r.y) * 0.8 * uGlobal);
+  return mix(farbe, dunst, f);
 }
 `;
 

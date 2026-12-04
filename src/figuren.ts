@@ -1,32 +1,41 @@
 // Die Wanderfigur, die Fährfrau und die Fähre.
-// Die Figuren sind bewusst schlicht: Mantel, Kapuze, zwei Augen. Sie tragen immer Farbe,
-// auch wenn das Tal um sie herum noch schläft.
+// Die Figuren haben ein Gesicht, Arme und Beine. Hände und Füsse bekommen ein Ziel, Ellbogen und Knie
+// finden ihren Platz selbst. So lassen sich Stehen, Gehen und Sitzen weich ineinander überführen.
+// Beide Figuren tragen immer Farbe, auch wenn das Tal um sie herum noch schläft.
 
 import * as THREE from 'three';
+import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { wachMaterial } from './material';
-import { faerbe, verlauf, verbinde, drehkoerper, glatt } from './geo';
+import { faerbe, verlauf, verbinde, drehkoerper, glatt, misch, klemme } from './geo';
+
+type Farbe = THREE.ColorRepresentation;
+
+const UNTEN = new THREE.Vector3(0, -1, 0), OBEN = new THREE.Vector3(0, 1, 0), VORN = new THREE.Vector3(0, 0, 1);
+const HAUT = '#f1d1b1';
 
 const schatten = (o: THREE.Object3D): void =>
   o.traverse((k) => {
     if ((k as THREE.Mesh).isMesh) k.castShadow = true;
   });
 
-function augen(y: number, z: number, abstand: number): THREE.Mesh[] {
-  const m = wachMaterial({ farbe: '#26252e', immer: 1 });
-  return [-1, 1].map((s) => {
-    const a = new THREE.Mesh(new THREE.SphereGeometry(0.027, 8, 6), m);
-    a.scale.set(1, 1.45, 0.6);
-    a.position.set(s * abstand, y, z);
-    return a;
-  });
+/** Verschweisst Nähte, damit die Fläche überall weich schattiert wird. */
+function glaette(geo: THREE.BufferGeometry): THREE.BufferGeometry {
+  geo.deleteAttribute('uv');
+  geo.deleteAttribute('normal');
+  const g = mergeVertices(geo, 1e-4);
+  g.computeVertexNormals();
+  return g;
 }
 
-/** Kugelschale, die vorne offen ist: Kapuze oder Haar. */
+const kugel = (r: number, farbe: Farbe, sx = 1, sy = 1, sz = 1): THREE.BufferGeometry =>
+  faerbe(new THREE.SphereGeometry(r, 14, 10).scale(sx, sy, sz), farbe);
+
+/** Kugelschale, die vorne offen ist: Haar, das den Hinterkopf bedeckt. */
 function schale(radius: number, offen: number, tief: number): THREE.BufferGeometry {
   return new THREE.SphereGeometry(radius, 18, 12, Math.PI / 2 + offen, Math.PI * 2 - offen * 2, 0, Math.PI * tief);
 }
 
-/** Saum, der nicht kreisrund ist, sondern in weichen Falten fällt. */
+/** Saum, der nicht kreisrund ist, sondern in weichen Falten fällt. Der Körper beginnt unten bei y = 0. */
 function falten(geo: THREE.BufferGeometry, bis: number, tiefe: number, anzahl: number): THREE.BufferGeometry {
   const p = geo.attributes.position;
   for (let i = 0; i < p.count; i++) {
@@ -37,8 +46,13 @@ function falten(geo: THREE.BufferGeometry, bis: number, tiefe: number, anzahl: n
     p.setX(i, p.getX(i) * f);
     p.setZ(i, p.getZ(i) * f);
   }
+  weicheNormalen(geo);
+  return geo;
+}
+
+/** Rechnet die Normalen eines Drehkörpers neu und glättet seine Naht: Anfang und Ende teilen sich dieselbe Richtung. */
+function weicheNormalen(geo: THREE.BufferGeometry): void {
   geo.computeVertexNormals();
-  // Die Naht des Drehkörpers glätten: Anfang und Ende teilen sich dieselbe Richtung
   const par = (geo as THREE.LatheGeometry).parameters;
   const n = geo.attributes.normal, m = par.points.length, ende = par.segments * m;
   const a = new THREE.Vector3(), b = new THREE.Vector3();
@@ -47,8 +61,150 @@ function falten(geo: THREE.BufferGeometry, bis: number, tiefe: number, anzahl: n
     n.setXYZ(j, a.x, a.y, a.z);
     n.setXYZ(ende + j, a.x, a.y, a.z);
   }
-  return geo;
+  n.needsUpdate = true;
 }
+
+/**
+ * Lässt einen Rock beim Hinsetzen fallen: im Schneidersitz breitet er sich über Knie und Füsse aus,
+ * auf der Bank legt er sich nach vorn über die Oberschenkel. Oben an der Taille bleibt er, wo er ist.
+ */
+function rockFall(geo: THREE.BufferGeometry, unten: number, hoehe: number): (kreuz: number, bank: number) => void {
+  const p = geo.attributes.position as THREE.BufferAttribute, feld = p.array as Float32Array;
+  const stand = Float32Array.from(feld), amBoden = new Float32Array(stand.length), aufBank = new Float32Array(stand.length);
+  for (let i = 0; i < p.count; i++) {
+    const x = stand[i * 3], y = stand[i * 3 + 1], z = stand[i * 3 + 2];
+    const t = klemme((y - unten) / hoehe, 0, 1), u = Math.pow(1 - t, 1.15), w = Math.atan2(x, z);
+    const fb = 1 + u * (0.2 + 0.22 * Math.cos(w) + 0.16 * Math.abs(Math.sin(w)));
+    amBoden.set([x * fb, y - (1 - t) * 0.03 - 4 * t * (1 - t) * 0.05, z * fb + u * 0.03], i * 3);
+    const vorn = Math.max(0, Math.cos(w));
+    aufBank.set([x * (1 + u * 0.1), y - 4 * t * (1 - t) * 0.02 + u * vorn * 0.03, z * (1 + u * (0.1 + 0.34 * vorn))], i * 3);
+  }
+  let k0 = 0, b0 = 0;
+  return (kreuz, bank) => {
+    if (Math.abs(kreuz - k0) < 0.002 && Math.abs(bank - b0) < 0.002) return;
+    k0 = kreuz;
+    b0 = bank;
+    for (let j = 0; j < feld.length; j++) feld[j] = stand[j] + kreuz * (amBoden[j] - stand[j]) + bank * (aufBank[j] - stand[j]);
+    p.needsUpdate = true;
+    weicheNormalen(geo);
+  };
+}
+
+/** Stück eines Arms oder Beins: hängt vom Ursprung nach unten und hat runde Enden. */
+function abschnitt(r0: number, r1: number, lang: number, oben: Farbe, unten: Farbe): THREE.BufferGeometry {
+  return verlauf(
+    verbinde([
+      new THREE.CylinderGeometry(r0, r1, lang, 12, 1, true).translate(0, -lang / 2, 0),
+      new THREE.SphereGeometry(r0, 12, 8),
+      new THREE.SphereGeometry(r1, 12, 8).translate(0, -lang, 0),
+    ]),
+    unten, oben,
+  );
+}
+
+/** Arm oder Bein aus zwei Stücken. Das Gelenk findet seinen Platz selbst. */
+class Glied {
+  readonly oben: THREE.Mesh;
+  readonly unten: THREE.Mesh;
+  private a = new THREE.Vector3();
+  private b = new THREE.Vector3();
+  private gelenk = new THREE.Vector3();
+
+  constructor(eltern: THREE.Object3D, private l1: number, private l2: number, geo1: THREE.BufferGeometry, geo2: THREE.BufferGeometry, mat: THREE.Material) {
+    this.oben = new THREE.Mesh(geo1, mat);
+    this.unten = new THREE.Mesh(geo2, mat);
+    eltern.add(this.oben, this.unten);
+  }
+
+  /** wurzel = Schulter oder Hüfte, ziel = Hand oder Fuss, pol = wohin Ellbogen oder Knie zeigen sollen */
+  setze(wurzel: THREE.Vector3, ziel: THREE.Vector3, pol: THREE.Vector3): void {
+    const { a, b, gelenk, l1, l2 } = this;
+    a.subVectors(ziel, wurzel);
+    const d = klemme(a.length(), Math.abs(l1 - l2) + 0.01, l1 + l2 - 0.002);
+    a.normalize();
+    const entlang = (l1 * l1 - l2 * l2 + d * d) / (2 * d);
+    const quer = Math.sqrt(Math.max(0, l1 * l1 - entlang * entlang));
+    b.copy(pol).addScaledVector(a, -pol.dot(a));
+    if (b.lengthSq() < 1e-8) b.set(0, 0, 1);
+    b.normalize();
+    gelenk.copy(wurzel).addScaledVector(a, entlang).addScaledVector(b, quer);
+    this.oben.position.copy(wurzel);
+    this.oben.quaternion.setFromUnitVectors(UNTEN, b.subVectors(gelenk, wurzel).normalize());
+    this.unten.position.copy(gelenk);
+    this.unten.quaternion.setFromUnitVectors(UNTEN, b.subVectors(ziel, gelenk).normalize());
+  }
+
+  /** Wo das Glied endet. ueber verlängert es ein Stück, für die Hand, die aus dem Ärmel schaut. */
+  ende(aus: THREE.Vector3, ueber = 0): THREE.Vector3 {
+    return aus.copy(UNTEN).applyQuaternion(this.unten.quaternion).multiplyScalar(this.l2 + ueber).add(this.unten.position);
+  }
+}
+
+/** Setzt ein kleines Teil auf die Oberfläche eines Kopfes: seite und hoehe sind Winkel, von vorn aus gemessen. */
+function aufKopf(geo: THREE.BufferGeometry, R: number, seite: number, hoehe: number): THREE.BufferGeometry {
+  const ort = new THREE.Vector3(Math.sin(seite) * Math.cos(hoehe), Math.sin(hoehe), Math.cos(seite) * Math.cos(hoehe));
+  geo.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(VORN, ort));
+  return geo.translate(ort.x * R, ort.y * R, ort.z * R);
+}
+
+interface GesichtOpt {
+  haut: Farbe;
+  /** Grösse der Augen im Verhältnis zum Kopf */
+  auge: number;
+  /** Winkel der Augen zur Seite und nach oben */
+  weit: number;
+  hoch: number;
+  wange: Farbe;
+}
+
+/** Kopf mit Wangen, Nase und Mund als ein Körper, dazu zwei Augen, die sich schliessen können. */
+function baueKopf(R: number, mat: THREE.Material, o: GesichtOpt): { kopf: THREE.BufferGeometry; augen: THREE.Mesh[] } {
+  const kopf = verbinde([
+    faerbe(new THREE.SphereGeometry(R, 24, 18).scale(1, 0.97, 0.98), o.haut),
+    aufKopf(kugel(R * 0.17, o.wange, 1, 0.7, 0.2), R * 0.975, 0.7, -0.27),
+    aufKopf(kugel(R * 0.17, o.wange, 1, 0.7, 0.2), R * 0.975, -0.7, -0.27),
+    aufKopf(kugel(R * 0.085, new THREE.Color(o.haut).multiplyScalar(0.93), 1, 0.9, 0.9), R * 0.99, 0, -0.16),
+    aufKopf(faerbe(new THREE.TorusGeometry(R * 0.13, R * 0.027, 5, 10, Math.PI * 0.62).rotateZ(Math.PI * 1.19), '#a4544e'), R * 0.975, 0, -0.4),
+  ]);
+  const r = R * o.auge;
+  const augenGeo = verbinde([
+    faerbe(new THREE.SphereGeometry(r, 12, 10).scale(0.84, 1.2, 0.4), '#28242e'),
+    faerbe(new THREE.SphereGeometry(r * 0.28, 8, 6).translate(-r * 0.24, r * 0.52, r * 0.34), '#ffffff'),
+  ]);
+  const augen = [-1, 1].map((s) => {
+    const a = new THREE.Mesh(augenGeo, mat);
+    const ort = new THREE.Vector3(Math.sin(s * o.weit) * Math.cos(o.hoch), Math.sin(o.hoch), Math.cos(s * o.weit) * Math.cos(o.hoch));
+    a.quaternion.setFromUnitVectors(VORN, ort);
+    a.position.copy(ort).multiplyScalar(R * 0.975);
+    return a;
+  });
+  return { kopf, augen };
+}
+
+/** Kapuze: eine Schale mit runder Öffnung nach vorn, hellem Rand und einem weichen Zipfel nach hinten. */
+function kapuze(r: number): THREE.BufferGeometry {
+  const offen = 0.86, neig = 0.16;
+  const roh = new THREE.SphereGeometry(r, 28, 16, 0, Math.PI * 2, offen, Math.PI - offen).rotateX(Math.PI / 2 + neig);
+  const g = glaette(roh);
+  const p = g.attributes.position, v = new THREE.Vector3(), d = new THREE.Vector3();
+  const spitze = new THREE.Vector3(0, 0.42, -0.9).normalize();
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i);
+    const w = glatt(0.55, 1, d.copy(v).normalize().dot(spitze));
+    v.addScaledVector(spitze, 0.115 * w * w);
+    v.y -= 0.075 * w * w;
+    // unten etwas weiter, damit die Kapuze auf den Schultern aufliegt
+    const u = glatt(0, -r, v.y);
+    v.x *= 1 + 0.12 * u;
+    v.z *= 1 + 0.06 * u;
+    p.setXYZ(i, v.x, v.y, v.z);
+  }
+  g.computeVertexNormals();
+  const rand = new THREE.TorusGeometry(r * Math.sin(offen) * 1.01, r * 0.085, 8, 32).translate(0, 0, r * Math.cos(offen)).rotateX(neig);
+  return verbinde([faerbe(g, '#cfcfcf'), faerbe(rand, '#ffffff')]);
+}
+
+// ---------- Die Wanderfigur ----------
 
 export interface Wanderfigur {
   gruppe: THREE.Group;
@@ -56,44 +212,101 @@ export interface Wanderfigur {
   funkeOrt: THREE.Vector3;
   /** weich = true lässt die Farbe langsam in den Stoff ziehen, statt sie sofort zu setzen */
   setzeRang(fertig: boolean, weich?: boolean): void;
-  takt(dt: number, zeit: number, geht: boolean, schritt: number, sitz: number, funke: number): void;
+  /** sitz: 0 = steht, 1 = sitzt. bank: 0 = im Schneidersitz am Boden, 1 = auf einer Bank mit den Füssen am Boden */
+  takt(dt: number, zeit: number, geht: boolean, schritt: number, sitz: number, funke: number, bank?: number, schein?: number): void;
 }
 
 export function baueWanderfigur(schein: THREE.Texture): Wanderfigur {
   const gruppe = new THREE.Group();
   const leib = new THREE.Group();
+  const rumpf = new THREE.Group();
   gruppe.add(leib);
+  leib.add(rumpf);
 
+  // Der Stoff nimmt die Farbe des Rangs an, alles andere behält seine eigene
   const stoff = wachMaterial({ vertexColors: true, immer: 1, farbe: '#9c9eab' });
   const stoffInnen = wachMaterial({ vertexColors: true, immer: 1, farbe: '#9c9eab', side: THREE.DoubleSide });
+  const bunt = wachMaterial({ vertexColors: true, immer: 1 });
 
-  const mantel = falten(
-    drehkoerper([[0, 0.03], [0.5, 0.03], [0.53, 0.1], [0.48, 0.38], [0.38, 0.76], [0.28, 1.04], [0.2, 1.19], [0, 1.22]], 24),
-    0.5, 0.07, 6,
+  // --- Rumpf (Masse vom Becken aus) ---
+  const rockGeo = falten(drehkoerper([[0.325, 0], [0.332, 0.04], [0.3, 0.15], [0.246, 0.29]], 28), 0.26, 0.075, 7).translate(0, -0.09, 0);
+  const rock = new THREE.Mesh(verlauf(rockGeo, '#9a9a9a', '#e4e4e4'), stoffInnen);
+  const saumGeo = faerbe(falten(drehkoerper([[0.328, 0], [0.338, 0.022], [0.332, 0.05]], 28), 0.26, 0.075, 7).translate(0, -0.09, 0), '#f3ead6');
+  rock.add(new THREE.Mesh(saumGeo, bunt));
+  const rockFaellt = rockFall(rockGeo, -0.09, 0.29), saumFaellt = rockFall(saumGeo, -0.09, 0.29);
+
+  const brust = new THREE.Mesh(
+    verbinde([
+      verlauf(drehkoerper([[0.246, 0.2], [0.262, 0.34], [0.24, 0.46], [0.17, 0.56], [0.1, 0.62], [0, 0.63]], 24), '#e4e4e4', '#ffffff'),
+      // Schulterkragen
+      verlauf(falten(drehkoerper([[0.295, 0], [0.322, 0.025], [0.3, 0.11], [0.205, 0.215], [0.115, 0.27]], 24), 0.12, 0.05, 8).translate(0, 0.37, 0), '#f0f0f0', '#ffffff'),
+    ]),
+    stoff,
   );
-  verlauf(mantel, '#a9a9a9', '#ffffff');
-  const kragen = verlauf(drehkoerper([[0.3, 0.95], [0.42, 0.91], [0.38, 1.03], [0.28, 1.17], [0.18, 1.26], [0, 1.28]], 24), '#e6e6e6', '#ffffff');
-  const koerper = new THREE.Mesh(verbinde([mantel, kragen]), stoff);
 
-  const kopf = new THREE.Mesh(new THREE.SphereGeometry(0.2, 18, 14), wachMaterial({ farbe: '#f0d3b4', immer: 1 }));
-  kopf.position.y = 1.39;
+  const beiwerk = new THREE.Mesh(
+    verbinde([
+      // Becken, Gürtel mit Tasche
+      kugel(0.2, '#454a5e', 1.05, 0.6, 0.85),
+      faerbe(new THREE.TorusGeometry(0.25, 0.022, 6, 28).rotateX(Math.PI / 2).translate(0, 0.2, 0), '#7a5638'),
+      faerbe(new THREE.BoxGeometry(0.1, 0.11, 0.07).translate(0.19, 0.14, 0.165), '#8a6442'),
+      faerbe(new THREE.BoxGeometry(0.104, 0.035, 0.074).translate(0.19, 0.185, 0.167), '#6b4a32'),
+      // Die gerollte Sitzmatte auf dem Rücken, mit zwei Riemen
+      verlauf(new THREE.CylinderGeometry(0.08, 0.08, 0.46, 16).rotateZ(Math.PI / 2).translate(0, 0.22, -0.325), '#b89f66', '#dcc890'),
+      faerbe(new THREE.CylinderGeometry(0.055, 0.055, 0.465, 12).rotateZ(Math.PI / 2).translate(0, 0.22, -0.325), '#8f7848'),
+      faerbe(new THREE.TorusGeometry(0.083, 0.013, 6, 16).rotateY(Math.PI / 2).translate(-0.13, 0.22, -0.325), '#6b4a32'),
+      faerbe(new THREE.TorusGeometry(0.083, 0.013, 6, 16).rotateY(Math.PI / 2).translate(0.13, 0.22, -0.325), '#6b4a32'),
+      // Der Schal
+      faerbe(new THREE.TorusGeometry(0.15, 0.052, 10, 24).rotateX(Math.PI / 2).scale(1, 1, 1.06).translate(0, 0.615, 0), '#e2a23a'),
+      faerbe(new THREE.SphereGeometry(0.06, 10, 8).translate(-0.1, 0.6, 0.15), '#e9ad45'),
+      verlauf(new THREE.BoxGeometry(0.1, 0.2, 0.03).rotateZ(0.12).rotateX(-0.18).translate(-0.115, 0.5, 0.2), '#c98a2b', '#e2a23a'),
+    ]),
+    bunt,
+  );
+  rumpf.add(rock, brust, beiwerk);
 
-  const kapuzenGeo = faerbe(schale(0.245, 0.92, 0.74), '#c4c4c4');
-  const kapuze = new THREE.Mesh(kapuzenGeo, stoffInnen);
-  kapuze.scale.set(1.03, 1.07, 1.1);
-  kapuze.position.set(0, 1.4, -0.025);
-  const zipfel = new THREE.Mesh(faerbe(new THREE.ConeGeometry(0.105, 0.34, 10), '#c4c4c4'), stoff);
-  zipfel.position.set(0, 1.6, -0.16);
-  zipfel.rotation.x = -1.0;
+  // Das lange Ende des Schals weht hinter der Figur her
+  const schweif: THREE.Group[] = [];
+  let halt: THREE.Object3D = rumpf;
+  for (let i = 0; i < 3; i++) {
+    const g = new THREE.Group();
+    const breit = 0.11 - i * 0.012;
+    g.add(new THREE.Mesh(verlauf(new THREE.BoxGeometry(breit, 0.19, 0.028).translate(0, -0.095, 0), i === 2 ? '#c4801f' : '#dd9b33', '#e6a840'), bunt));
+    if (i === 0) g.position.set(0.1, 0.585, -0.2);
+    else g.position.y = -0.18;
+    halt.add(g);
+    halt = g;
+    schweif.push(g);
+  }
 
-  const schalFarbe = wachMaterial({ farbe: '#e2a23a', immer: 1 });
-  const schal = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.058, 8, 20).rotateX(Math.PI / 2), schalFarbe);
-  schal.position.y = 1.225;
-  schal.scale.set(1, 1, 1.05);
-  const schalEnde = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.46, 0.035).translate(0, -0.23, 0), schalFarbe);
-  schalEnde.position.set(-0.11, 1.21, -0.2);
+  // --- Kopf ---
+  const R = 0.205;
+  const kopfG = new THREE.Group();
+  kopfG.position.y = 0.825;
+  rumpf.add(kopfG);
+  const { kopf, augen } = baueKopf(R, bunt, { haut: HAUT, auge: 0.2, weit: 0.38, hoch: 0.02, wange: '#f3a596' });
+  const haar = faerbe(new THREE.SphereGeometry(R * 1.035, 20, 8, 0, Math.PI * 2, 0, 1.02).rotateX(0.3), '#5b3d2c');
+  kopfG.add(new THREE.Mesh(verbinde([kopf, haar]), bunt), ...augen);
+  const haube = new THREE.Mesh(kapuze(0.262), stoffInnen);
+  haube.position.set(0, 0.012, -0.022);
+  haube.scale.set(1.02, 1.04, 1.05);
+  kopfG.add(haube);
 
-  leib.add(koerper, kopf, kapuze, zipfel, schal, schalEnde, ...augen(1.4, 0.187, 0.072));
+  // --- Arme und Beine ---
+  const A1 = 0.22, A2 = 0.22, B1 = 0.21, B2 = 0.21;
+  // Die Ärmel sind hell, damit man die Arme vor dem Umhang erkennt
+  const arme = [0, 1].map(() => new Glied(rumpf, A1, A2, abschnitt(0.07, 0.062, A1, '#f1e8d4', '#e6dcc4'), abschnitt(0.06, 0.074, A2, '#e6dcc4', '#f6efdf'), bunt));
+  const haende = [0, 1].map(() => new THREE.Mesh(kugel(0.057, HAUT, 0.9, 1.05, 0.85), bunt));
+  rumpf.add(...haende);
+  const beine = [0, 1].map(() => new Glied(leib, B1, B2, abschnitt(0.088, 0.072, B1, '#4b5066', '#454a5e'), abschnitt(0.07, 0.06, B2, '#454a5e', '#3b3f52'), bunt));
+  const stiefelGeo = verbinde([
+    verlauf(new THREE.SphereGeometry(1, 14, 10).scale(0.078, 0.062, 0.128).translate(0, -0.05, 0.04), '#5a3c2a', '#7c563c'),
+    faerbe(new THREE.CylinderGeometry(0.07, 0.066, 0.085, 12).translate(0, 0.0, 0), '#7c563c'),
+    faerbe(new THREE.TorusGeometry(0.069, 0.014, 6, 14).rotateX(Math.PI / 2).translate(0, 0.04, 0), '#a37a55'),
+  ]);
+  const stiefel = [0, 1].map(() => new THREE.Mesh(stiefelGeo, bunt));
+  leib.add(...stiefel);
+
   schatten(leib);
 
   // Der Funke: ein kleines Licht, das neben der Figur schwebt und mit dem Rang wächst
@@ -105,7 +318,8 @@ export function baueWanderfigur(schein: THREE.Texture): Wanderfigur {
 
   const funkeOrt = new THREE.Vector3();
   const stoffZiel = new THREE.Color('#9c9eab');
-  let neigung = 0;
+  const wurzel = new THREE.Vector3(), ziel = new THREE.Vector3(), zielSitz = new THREE.Vector3(), pol = new THREE.Vector3(), polSitz = new THREE.Vector3();
+  let gang = 0, lid = 0;
 
   return {
     gruppe,
@@ -117,20 +331,65 @@ export function baueWanderfigur(schein: THREE.Texture): Wanderfigur {
         stoffInnen.color.copy(stoffZiel);
       }
     },
-    takt(dt, zeit, geht, schritt, sitz, groesse) {
+    takt(dt, zeit, geht, schritt, sitz, groesse, bank = 0, scheinKraft = 1) {
+      funke.material.opacity = 0.85 * scheinKraft;
       stoff.color.lerp(stoffZiel, Math.min(1, dt * 0.9));
       stoffInnen.color.copy(stoff.color);
-      neigung += ((geht ? 1 : 0) - neigung) * Math.min(1, dt * 8);
-      const hupf = Math.abs(Math.sin(schritt)) * 0.085 * neigung;
-      leib.position.y = hupf - sitz * 0.3;
-      leib.rotation.x = 0.09 * neigung;
-      leib.rotation.z = Math.sin(schritt) * 0.05 * neigung;
-      const atem = 1 + Math.sin(zeit * 1.5) * 0.008;
-      leib.scale.set(1 + sitz * 0.12, (1 - sitz * 0.16) * atem, 1 + sitz * 0.12);
-      schalEnde.rotation.x = -0.3 - 0.55 * neigung + Math.sin(zeit * 2.7) * 0.1;
-      schalEnde.rotation.z = Math.sin(zeit * 1.9) * 0.12;
-      licht.position.set(0.44 + Math.sin(zeit * 0.9) * 0.05, 1.14 + Math.sin(zeit * 1.7) * 0.06 - sitz * 0.42, 0.2 + Math.cos(zeit * 0.8) * 0.05 + sitz * 0.25);
-      if (sitz > 0.01) licht.position.x *= 1 - sitz;
+      gang += ((geht ? 1 : 0) - gang) * Math.min(1, dt * 8);
+      const ph = schritt * 1.5;
+      const si = glatt(0, 1, sitz), kreuz = si * (1 - bank), aufBank = si * bank;
+
+      // Becken: beim Gehen wippt es leicht, beim Sitzen sinkt es auf den Boden oder die Bank
+      const P = misch(0.525, misch(0.135, 0.37, bank), si) + Math.cos(ph * 2) * 0.026 * gang;
+      rumpf.position.y = P;
+      rumpf.rotation.set(0.15 * gang + 0.04 * aufBank, Math.sin(ph) * 0.1 * gang, Math.sin(ph) * 0.03 * gang);
+      const atem = Math.sin(zeit * 1.5) * (0.01 + 0.012 * si);
+      brust.scale.set(1 + atem, 1 + atem * 0.5, 1 + atem);
+      rockFaellt(kreuz, aufBank);
+      saumFaellt(kreuz, aufBank);
+
+      for (let i = 0; i < 2; i++) {
+        const s = i ? 1 : -1, p = ph + i * Math.PI;
+        const heb = Math.max(0, Math.sin(p)) * gang;
+        // Bein: der Fuss läuft am Boden nach hinten und hebt sich auf dem Weg nach vorn
+        wurzel.set(s * 0.1, P - 0.035, 0);
+        ziel.set(s * 0.105, 0.095 + heb * 0.13, -Math.cos(p) * 0.23 * gang);
+        pol.set(s * 0.12, 0.1, 1);
+        zielSitz.set(s * misch(0.045, 0.1, bank), misch(0.08, 0.095, bank), misch(0.25, 0.2, bank));
+        polSitz.set(s * misch(1, 0.12, bank), misch(0.32, 0.6, bank), misch(0.3, 1, bank));
+        beine[i].setze(wurzel, ziel.lerp(zielSitz, si), pol.lerp(polSitz, si));
+        beine[i].ende(stiefel[i].position);
+        stiefel[i].rotation.set(heb * 0.55 - 0.25 * Math.max(0, -Math.sin(p + 0.9)) * gang, s * (0.08 + 1.05 * kreuz), 0);
+
+        // Arm: schwingt gegengleich zum Bein, ruht beim Sitzen im Schoss
+        wurzel.set(s * 0.215, 0.5, 0);
+        ziel.set(s * misch(0.325, 0.3, gang), 0.085 + 0.05 * gang + 0.03 * Math.abs(Math.cos(p)) * gang, 0.03 + Math.cos(p) * 0.19 * gang);
+        pol.set(s * 0.35, -0.1, -1);
+        zielSitz.set(s * misch(0.05, 0.125, bank), misch(0.155, 0.135, bank), misch(0.2, 0.17, bank));
+        polSitz.set(s, -0.25, -0.45);
+        arme[i].setze(wurzel, ziel.lerp(zielSitz, si), pol.lerp(polSitz, si));
+        arme[i].ende(haende[i].position, 0.068);
+      }
+
+      // Kopf: schaut sich im Stehen um, senkt sich beim Meditieren. Die Augen schliessen sich dann.
+      kopfG.rotation.set(-0.1 * gang + 0.15 * kreuz, Math.sin(zeit * 0.31) * 0.24 * (1 - gang) * (1 - si), Math.sin(zeit * 0.23 + 1) * 0.04 * (1 - gang));
+      const blinzeln = (zeit * 0.27 + 0.35) % 1 < 0.032;
+      lid += ((kreuz > 0.45 || blinzeln ? 1 : 0) - lid) * Math.min(1, dt * (blinzeln ? 30 : 9));
+      for (const a of augen) a.scale.y = misch(1, 0.09, lid);
+
+      const wehen = (0.22 + 0.95 * gang) * (1 - 0.55 * si);
+      schweif[0].rotation.x = wehen + Math.sin(zeit * 2.3) * 0.07;
+      schweif[1].rotation.x = -0.25 * gang + Math.sin(zeit * 2.9 - 0.8) * (0.1 + 0.1 * gang);
+      schweif[2].rotation.x = Math.sin(zeit * 3.4 - 1.6) * (0.14 + 0.14 * gang);
+      schweif[0].rotation.z = Math.sin(zeit * 1.7) * 0.1;
+
+      // Der Funke schwebt neben der Schulter. Im Schneidersitz ruht er über den Händen im Schoss.
+      const ruhe = 1 - 0.75 * kreuz;
+      licht.position.set(
+        misch(0.47, 0.36 * bank, si) + Math.sin(zeit * 0.9) * 0.05 * ruhe,
+        misch(1.14, misch(0.385, 0.98, bank), si) + Math.sin(zeit * 1.7) * 0.055 * ruhe,
+        misch(0.22, misch(0.27, 0.3, bank), si) + Math.cos(zeit * 0.8) * 0.05 * ruhe,
+      );
       funke.scale.setScalar(groesse);
       kern.scale.setScalar(0.7 + groesse * 0.22);
       gruppe.updateMatrixWorld();
@@ -138,6 +397,8 @@ export function baueWanderfigur(schein: THREE.Texture): Wanderfigur {
     },
   };
 }
+
+// ---------- Die Fährfrau ----------
 
 export interface Figur {
   gruppe: THREE.Group;
@@ -147,59 +408,144 @@ export interface Figur {
 export function baueFaehrfrau(): Figur {
   const gruppe = new THREE.Group();
   const leib = new THREE.Group();
+  const rumpf = new THREE.Group();
   gruppe.add(leib);
+  leib.add(rumpf);
+  const P = 0.95;
+  rumpf.position.y = P;
 
-  const stoff = wachMaterial({ vertexColors: true, immer: 1 });
-  const mantel = falten(
-    drehkoerper([[0, 0.03], [0.47, 0.03], [0.5, 0.1], [0.43, 0.55], [0.33, 1.05], [0.25, 1.4], [0.18, 1.55], [0, 1.58]], 24),
-    0.6, 0.06, 7,
+  const bunt = wachMaterial({ vertexColors: true, immer: 1 });
+  const buntBeide = wachMaterial({ vertexColors: true, immer: 1, side: THREE.DoubleSide });
+  const HAUT_F = '#e9c5a3', HAAR = '#30262a';
+
+  // --- Mantel, Tuch und Schärpe (Masse vom Becken aus) ---
+  const rock = new THREE.Mesh(
+    verbinde([
+      verlauf(falten(drehkoerper([[0.4, 0], [0.412, 0.05], [0.365, 0.4], [0.275, 0.8], [0.24, 0.91]], 28), 0.7, 0.06, 7).translate(0, -0.81, 0), '#1b4551', '#2f707e'),
+      faerbe(falten(drehkoerper([[0.404, 0], [0.418, 0.035], [0.41, 0.08]], 28), 0.7, 0.06, 7).translate(0, -0.81, 0), '#dcb65c'),
+    ]),
+    buntBeide,
   );
-  verlauf(mantel, '#1f4f5c', '#3a8291');
-  const tuch = verlauf(drehkoerper([[0.3, 1.25], [0.43, 1.2], [0.38, 1.36], [0.27, 1.53], [0.17, 1.63], [0, 1.65]], 24), '#5fa3ad', '#8cc4c6');
-  const saum = faerbe(new THREE.TorusGeometry(0.485, 0.03, 6, 24).rotateX(Math.PI / 2).translate(0, 0.08, 0), '#d9b45e');
-  const koerper = new THREE.Mesh(verbinde([mantel, tuch, saum]), stoff);
+  const brust = new THREE.Mesh(
+    verbinde([
+      verlauf(drehkoerper([[0.24, 0.1], [0.254, 0.24], [0.238, 0.37], [0.175, 0.47], [0.1, 0.545], [0, 0.555]], 24), '#2f707e', '#3f8b99'),
+      verlauf(falten(drehkoerper([[0.345, 0], [0.378, 0.03], [0.345, 0.13], [0.235, 0.245], [0.125, 0.305]], 26), 0.14, 0.05, 9).translate(0, 0.25, 0), '#62a7b0', '#a5d6d3'),
+      // Schärpe mit Knoten und zwei Enden
+      faerbe(new THREE.TorusGeometry(0.244, 0.032, 8, 28).rotateX(Math.PI / 2).translate(0, 0.1, 0), '#d9a441'),
+      faerbe(new THREE.SphereGeometry(0.05, 10, 8).translate(-0.13, 0.1, 0.215), '#e3b04d'),
+      verlauf(new THREE.BoxGeometry(0.06, 0.3, 0.02).rotateZ(-0.1).translate(-0.165, -0.05, 0.245), '#c18d2f', '#d9a441'),
+      verlauf(new THREE.BoxGeometry(0.06, 0.24, 0.02).rotateZ(0.08).translate(-0.105, -0.03, 0.262), '#c18d2f', '#d9a441'),
+    ]),
+    bunt,
+  );
+  rumpf.add(rock, brust);
 
-  const kopf = new THREE.Mesh(new THREE.SphereGeometry(0.2, 18, 14), wachMaterial({ farbe: '#e9c4a2', immer: 1 }));
-  kopf.position.y = 1.77;
-  const haarFarbe = wachMaterial({ farbe: '#3a2c2a', immer: 1, side: THREE.DoubleSide });
-  const haar = new THREE.Mesh(schale(0.222, 1.05, 0.62), haarFarbe);
-  haar.position.set(0, 1.775, -0.01);
-  const knoten = new THREE.Mesh(new THREE.SphereGeometry(0.095, 10, 8), haarFarbe);
-  knoten.position.set(0, 1.74, -0.22);
+  // Der lange Zopf mit rotem Band
+  const zopf = new THREE.Group();
+  zopf.position.set(0, 0.62, -0.19);
+  const zopfTeile: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 7; i++) {
+    const t = i / 6;
+    zopfTeile.push(kugel(misch(0.06, 0.04, t), i === 5 ? '#b84a36' : HAAR, 1.1, 1, 0.9).translate((i % 2 ? 1 : -1) * 0.012, -0.03 - i * 0.082, -0.06 * Math.sin(t * 2.6)));
+  }
+  zopf.add(new THREE.Mesh(verbinde(zopfTeile), bunt));
+  rumpf.add(zopf);
 
-  // Breiter Strohhut mit rotem Band
-  const hutGeo = verbinde([
-    verlauf(new THREE.ConeGeometry(0.64, 0.27, 24, 1, true).translate(0, 0.135, 0), '#c9ad6a', '#ecd9a0'),
-    faerbe(new THREE.CircleGeometry(0.64, 24).rotateX(Math.PI / 2), '#9c8450'),
-    faerbe(new THREE.CylinderGeometry(0.325, 0.385, 0.045, 24, 1, true).translate(0, 0.12, 0), '#b84a36'),
-  ]);
-  const hut = new THREE.Mesh(hutGeo, wachMaterial({ vertexColors: true, immer: 1, side: THREE.DoubleSide }));
-  hut.position.y = 1.9;
-  hut.rotation.x = -0.06;
+  // --- Kopf und Hut ---
+  const R = 0.185;
+  const kopfG = new THREE.Group();
+  kopfG.position.y = 0.72;
+  rumpf.add(kopfG);
+  const { kopf, augen } = baueKopf(R, bunt, { haut: HAUT_F, auge: 0.18, weit: 0.37, hoch: 0.0, wange: '#eaa693' });
+  kopfG.add(
+    new THREE.Mesh(
+      verbinde([
+        kopf,
+        faerbe(schale(R * 1.07, 1.02, 0.68).translate(0, 0.006, -0.012), HAAR),
+        faerbe(new THREE.SphereGeometry(R * 1.05, 18, 6, 0, Math.PI * 2, 0, 0.92).rotateX(0.16), HAAR),
+        kugel(0.05, HAAR, 0.5, 2.1, 0.75).translate(-0.168, -0.085, 0.075),
+        kugel(0.05, HAAR, 0.5, 2.1, 0.75).translate(0.168, -0.085, 0.075),
+        // feine Brauen
+        aufKopf(faerbe(new THREE.BoxGeometry(0.042, 0.007, 0.008), HAAR).rotateZ(-0.1), R * 0.99, -0.38, 0.27),
+        aufKopf(faerbe(new THREE.BoxGeometry(0.042, 0.007, 0.008), HAAR).rotateZ(0.1), R * 0.99, 0.38, 0.27),
+      ]),
+      bunt,
+    ),
+    ...augen,
+  );
+  // Spitzer Strohhut mit rotem Band, leicht in den Nacken geschoben, damit das Gesicht frei bleibt
+  const hut = new THREE.Mesh(
+    verbinde([
+      verlauf(new THREE.ConeGeometry(0.47, 0.29, 28, 1, true).translate(0, 0.145, 0), '#c4a865', '#f0dfab'),
+      faerbe(new THREE.TorusGeometry(0.47, 0.013, 5, 32).rotateX(Math.PI / 2), '#b39858'),
+      faerbe(new THREE.CylinderGeometry(0.262, 0.318, 0.05, 24, 1, true).translate(0, 0.115, 0), '#b84a36'),
+    ]),
+    buntBeide,
+  );
+  hut.position.set(0, 0.125, -0.03);
+  hut.rotation.x = -0.14;
+  kopfG.add(hut);
 
-  // Die Stange zum Staken
-  const stange = new THREE.Group();
-  const stab = new THREE.Mesh(verlauf(new THREE.CylinderGeometry(0.028, 0.036, 3.5, 7), '#4f3d30', '#8a6a4c'), wachMaterial({ vertexColors: true, immer: 1 }));
-  stab.position.y = 0.25;
-  stange.add(stab);
-  stange.position.set(0.5, 1.3, 0.08);
-  stange.rotation.z = -0.07;
+  // --- Arme, Hände, Stiefel ---
+  const A1 = 0.26, A2 = 0.26;
+  const arme = [0, 1].map(() => new Glied(rumpf, A1, A2, abschnitt(0.07, 0.064, A1, '#3a8492', '#2f707e'), abschnitt(0.062, 0.098, A2, '#2f707e', '#3f8b99'), bunt));
+  const haende = [0, 1].map(() => new THREE.Mesh(kugel(0.05, HAUT_F, 0.9, 1.1, 0.8), bunt));
+  rumpf.add(...haende);
+  const stiefelGeo = verlauf(new THREE.SphereGeometry(1, 14, 10).scale(0.08, 0.07, 0.14), '#2e2522', '#4a3b34');
+  const stiefel = [0, 1].map(() => new THREE.Mesh(stiefelGeo, bunt));
+  leib.add(...stiefel);
 
-  leib.add(koerper, kopf, haar, knoten, hut, stange, ...augen(1.775, 0.187, 0.072));
+  // Die Stange zum Staken: Ihr Ursprung liegt dort, wo die rechte Hand sie hält
+  const stange = new THREE.Mesh(verlauf(new THREE.CylinderGeometry(0.026, 0.034, 3.1, 8).translate(0, 0.3, 0), '#4f3d30', '#8a6a4c'), bunt);
+  rumpf.add(stange);
+
   schatten(leib);
 
-  let gang = 0, staken = 0;
+  const wurzel = new THREE.Vector3(), ziel = new THREE.Vector3(), pol = new THREE.Vector3();
+  const griff = new THREE.Vector3(), richtung = new THREE.Vector3();
+  let gang = 0, staken = 0, lid = 0;
+
   return {
     gruppe,
     takt(dt, zeit, geht, stakt) {
       gang += ((geht ? 1 : 0) - gang) * Math.min(1, dt * 6);
       staken += ((stakt ? 1 : 0) - staken) * Math.min(1, dt * 2);
-      leib.position.y = Math.abs(Math.sin(zeit * 7.5)) * 0.06 * gang;
-      leib.rotation.z = Math.sin(zeit * 7.5) * 0.035 * gang + Math.sin(zeit * 0.7) * 0.012;
-      leib.rotation.x = 0.06 * gang + Math.sin(zeit * 1.1) * 0.1 * staken;
-      leib.scale.y = 1 + Math.sin(zeit * 1.3) * 0.006;
-      stange.rotation.x = Math.sin(zeit * 1.1 + 0.6) * 0.32 * staken;
-      stange.position.y = 1.3 - 0.35 * staken * (0.5 + 0.5 * Math.sin(zeit * 1.1 + 2.2));
+      const ph = zeit * 7.5, zug = zeit * 1.1;
+      rumpf.position.y = P + Math.abs(Math.sin(ph)) * 0.035 * gang;
+      rumpf.rotation.set(0.05 * gang + Math.sin(zug) * 0.09 * staken, Math.sin(zug + 0.4) * 0.12 * staken, Math.sin(ph) * 0.03 * gang + Math.sin(zeit * 0.7) * 0.012);
+      const atem = Math.sin(zeit * 1.3) * 0.008;
+      brust.scale.set(1 + atem, 1 + atem * 0.5, 1 + atem);
+      rock.rotation.x = Math.sin(ph) * 0.03 * gang;
+
+      for (let i = 0; i < 2; i++) {
+        const s = i ? 1 : -1, p = ph + i * Math.PI;
+        stiefel[i].position.set(s * 0.115, 0.06 + Math.max(0, Math.sin(p)) * 0.07 * gang, 0.05 - Math.cos(p) * 0.15 * gang);
+      }
+
+      // Die Stange: im Stehen neben ihr aufgesetzt, beim Staken aussen am Boot ins Wasser gestossen
+      griff.set(misch(0.43, 0.66, staken), misch(0.27, 0.3 + Math.sin(zug + 2.2) * 0.17, staken) + 0.05 * gang, misch(0.13, Math.sin(zug + 0.9) * 0.2, staken));
+      richtung.set(misch(-0.04, -0.33, staken), 1, misch(0.03, Math.sin(zug + 0.6) * 0.3, staken) + 0.1 * gang).normalize();
+      stange.position.copy(griff);
+      stange.quaternion.setFromUnitVectors(OBEN, richtung);
+
+      // Rechte Hand an der Stange, linke ruht oder greift beim Staken weiter oben mit an
+      wurzel.set(0.215, 0.43, 0);
+      pol.set(0.45, -1, -0.5);
+      arme[1].setze(wurzel, griff, pol);
+      haende[1].position.copy(griff);
+      wurzel.set(-0.215, 0.43, 0);
+      ziel.set(-0.275, -0.26 + 0.02 * Math.sin(zeit * 1.3), 0.07 + Math.sin(ph) * 0.1 * gang);
+      pol.copy(griff).addScaledVector(richtung, 0.42);
+      ziel.lerp(pol, staken);
+      pol.set(-0.6, -0.8, -0.5);
+      arme[0].setze(wurzel, ziel, pol);
+      arme[0].ende(haende[0].position, 0.045 * (1 - staken));
+
+      kopfG.rotation.set(0.03 - 0.06 * staken, Math.sin(zeit * 0.27) * 0.16 * (1 - staken) * (1 - gang), Math.sin(zeit * 0.19) * 0.03);
+      const blinzeln = (zeit * 0.23 + 0.7) % 1 < 0.03;
+      lid += ((blinzeln ? 1 : 0) - lid) * Math.min(1, dt * 30);
+      for (const a of augen) a.scale.y = misch(1, 0.09, lid);
+      zopf.rotation.set(0.05 + 0.12 * gang + Math.sin(zeit * 1.3) * 0.03 - Math.sin(zug) * 0.08 * staken, 0, Math.sin(zeit * 1.1) * 0.04);
     },
   };
 }
