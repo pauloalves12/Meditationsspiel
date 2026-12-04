@@ -1,0 +1,30 @@
+// Gespräch mit der Fährfrau aus der Nähe. usage: node rede.cjs <name> <w> <h> <q> <wach|grau>
+const { chromium } = require('playwright');
+(async () => {
+  const [name, w, h, q, art] = process.argv.slice(2);
+  const b = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+  const mob = +w < 600;
+  const p = await b.newPage({ viewport: { width: +w, height: +h }, hasTouch: mob, isMobile: mob });
+  const errs = [];
+  p.on('console', (m) => { if ((m.type() === 'error' || m.type() === 'warning') && !/GPU stall/.test(m.text())) errs.push(m.type() + ': ' + m.text().slice(0, 600)); });
+  p.on('pageerror', (e) => errs.push('PAGEERROR ' + e.message));
+  if (art === 'wach') await p.addInitScript((s) => localStorage.setItem('der-stille-weg-v1', s), require('fs').readFileSync(__dirname + '/wach.json', 'utf8'));
+  await p.goto('http://127.0.0.1:5173/?schnell&q=' + q);
+  await p.waitForFunction(() => window.__spiel, null, { timeout: 120000 });
+  const bilder = () => p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r)))));
+  await bilder();
+  await p.click('#beginnen');
+  await p.evaluate(() => { const g = window.__spiel, s = g.spieler; s.x = 6.9; s.z = -29.6; s.ziel = null; g.vor(2.5); });
+  await bilder();
+  console.log('Knopf:', await p.textContent('#handlung'));
+  await p.click('#handlung');
+  await p.evaluate(() => window.__spiel.vor(3));
+  await bilder();
+  await p.screenshot({ path: __dirname + `/${name}-rede.png` });
+  await p.click('.tafel button, #tafel button');
+  await p.evaluate(() => window.__spiel.vor(1.2));
+  await bilder();
+  await p.screenshot({ path: __dirname + `/${name}-rede2.png` });
+  console.log([...new Set(errs)].slice(0, 12).join('\n') || 'keine Fehler');
+  await b.close();
+})();

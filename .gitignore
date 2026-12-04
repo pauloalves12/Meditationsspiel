@@ -2,3 +2,6 @@ node_modules
 dist
 dist-single
 .DS_Store
+werkzeug/pruefen/*.png
+werkzeug/pruefen/*.log
+werkzeug/pruefen/huelle.html
