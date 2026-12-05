@@ -193,6 +193,7 @@ export const SPIEGELSEE: StufenInhalt = {
     bereit: 'Ich warte beim Felspfad. Wecke ihn, dann gehen wir hinauf.',
     ankunft: 'Oben an den Stufen öffnet sich eine Mulde aus Fels. Darin liegt der Spiegelsee, grau und matt.',
     ankunftWieder: 'Der Spiegelsee liegt still in seiner Mulde aus Fels. Die Wolken ziehen zweimal vorbei: oben und im Wasser.',
+    ankunftZuFuss: 'Du steigst den Felspfad hinab. Unter dir liegt der Spiegelsee, still und klar.',
   },
 
   abschluss: {
@@ -200,9 +201,9 @@ export const SPIEGELSEE: StufenInhalt = {
     text: (minuten) =>
       `Du hast den Spiegelsee geweckt, ${minuten} Minuten lang, Gedanke um Gedanke. Der Wolkenzähler hat sein Buch zugeklappt und ist mit dir den Felspfad hinaufgestiegen, dem Wind entgegen.`,
     wandel: 'Bisher hast du betrachtet. Jetzt lernst du, standzuhalten: Deine Laterne brennt heller.',
-    fein: 'Die Windebene folgt in der nächsten Etappe. Bis dahin bleibt der See offen, und über die Wegkarte im Wegbuch erreichst du auch Wald und Tal.',
-    knopf: 'Zurück an den See',
-    danach: 'Die Windebene ist noch nicht so weit. Bis dahin bleibt der See offen. Setz dich, wann immer du magst.',
+    fein: 'Oben wartet die Windebene. Der See bleibt offen: Der Felspfad führt jederzeit hinunter, und über die Wegkarte im Wegbuch erreichst du auch Wald und Tal.',
+    knopf: 'Hinauf zur Windebene',
+    danach: 'Der Pfad liegt fest. Oben wartet die Windebene. Geh hinauf, wann immer du magst, und komm herunter, wenn dir nach Stille ist.',
   },
 };
 

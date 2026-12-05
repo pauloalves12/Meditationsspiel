@@ -214,6 +214,13 @@ export interface Wanderfigur {
   setzeRang(fertig: boolean, weich?: boolean): void;
   /** Die Laterne am Gürtel: 0 = keine, 1 = brennt, 2 = brennt hell */
   setzeLaterne(stufe: number): void;
+  /** Ab der Windebene ist der Schal länger */
+  setzeSchal(lang: boolean): void;
+  /**
+   * Wind an der Figur: kraft 0 bis etwa 1.5, (x, z) die Richtung, in die er bläst, im Raum der Figur (z = vorn).
+   * ruhig 0 bis 1: Wer beim Meditieren gedrückt hält, sitzt ruhig, und der Stoff weht nur noch sanft.
+   */
+  setzeWind(kraft: number, x: number, z: number, ruhig: number): void;
   /** sitz: 0 = steht, 1 = sitzt. bank: 0 = im Schneidersitz am Boden, 1 = auf einer Bank mit den Füssen am Boden */
   takt(dt: number, zeit: number, geht: boolean, schritt: number, sitz: number, funke: number, bank?: number, schein?: number): void;
 }
@@ -267,13 +274,14 @@ export function baueWanderfigur(schein: THREE.Texture): Wanderfigur {
   );
   rumpf.add(rock, brust, beiwerk);
 
-  // Das lange Ende des Schals weht hinter der Figur her
+  // Das lange Ende des Schals weht hinter der Figur her. Das vierte Stück kommt auf der Windebene dazu.
   const schweif: THREE.Group[] = [];
   let halt: THREE.Object3D = rumpf;
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 4; i++) {
     const g = new THREE.Group();
     const breit = 0.11 - i * 0.012;
     g.add(new THREE.Mesh(verlauf(new THREE.BoxGeometry(breit, 0.19, 0.028).translate(0, -0.095, 0), i === 2 ? '#c4801f' : '#dd9b33', '#e6a840'), bunt));
+    if (i === 3) g.add(new THREE.Mesh(faerbe(new THREE.BoxGeometry(breit * 1.05, 0.035, 0.032).translate(0, -0.19, 0), '#b8481f'), bunt));
     if (i === 0) g.position.set(0.1, 0.585, -0.2);
     else g.position.y = -0.18;
     halt.add(g);
@@ -345,8 +353,11 @@ export function baueWanderfigur(schein: THREE.Texture): Wanderfigur {
   gruppe.add(laterne);
   let laternenKraft = 0;
 
+  schweif[3].visible = false;
   const funkeOrt = new THREE.Vector3();
   const stoffZiel = new THREE.Color('#9c9eab');
+  // Wind an der Figur, geglättet
+  let windK = 0, windX = 0, windZ = -1, ruhig = 0, windZiel = 0, ruhigZiel = 0;
   const wurzel = new THREE.Vector3(), ziel = new THREE.Vector3(), zielSitz = new THREE.Vector3(), pol = new THREE.Vector3(), polSitz = new THREE.Vector3();
   let gang = 0, lid = 0;
 
@@ -364,6 +375,16 @@ export function baueWanderfigur(schein: THREE.Texture): Wanderfigur {
       laterne.visible = stufe > 0;
       laternenKraft = stufe;
       glasMat.color.setRGB(1, 0.66, 0.3).multiplyScalar(stufe >= 2 ? 3.3 : 2.2);
+    },
+    setzeSchal(lang) {
+      schweif[3].visible = lang;
+    },
+    setzeWind(kraft, x, z, r) {
+      windZiel = kraft;
+      const l = Math.hypot(x, z) || 1;
+      windX = x / l;
+      windZ = z / l;
+      ruhigZiel = r;
     },
     takt(dt, zeit, geht, schritt, sitz, groesse, bank = 0, scheinKraft = 1) {
       funke.material.opacity = 0.85 * scheinKraft;
@@ -411,11 +432,22 @@ export function baueWanderfigur(schein: THREE.Texture): Wanderfigur {
       lid += ((kreuz > 0.45 || blinzeln ? 1 : 0) - lid) * Math.min(1, dt * (blinzeln ? 30 : 9));
       for (const a of augen) a.scale.y = misch(1, 0.09, lid);
 
-      const wehen = (0.22 + 0.95 * gang) * (1 - 0.55 * si);
-      schweif[0].rotation.x = wehen + Math.sin(zeit * 2.3) * 0.07;
-      schweif[1].rotation.x = -0.25 * gang + Math.sin(zeit * 2.9 - 0.8) * (0.1 + 0.1 * gang);
-      schweif[2].rotation.x = Math.sin(zeit * 3.4 - 1.6) * (0.14 + 0.14 * gang);
-      schweif[0].rotation.z = Math.sin(zeit * 1.7) * 0.1;
+      // Im Wind hebt sich der Schal und weht zur Seite, die Enden flattern. Wer ruhig sitzt, dem weht er nur sanft.
+      windK += (windZiel - windK) * Math.min(1, dt * 4);
+      ruhig += (ruhigZiel - ruhig) * Math.min(1, dt * 1.5);
+      const wk = windK * (1 - 0.45 * ruhig), flatter = windK * (1 - 0.75 * ruhig);
+      const gegen = Math.max(0, -windZ) + 0.35;
+      const wehen = (0.22 + 0.95 * gang) * (1 - 0.55 * si) + wk * gegen * 0.85;
+      schweif[0].rotation.x = Math.min(1.5, wehen) + Math.sin(zeit * 2.3) * 0.07 + Math.sin(zeit * 9.3) * 0.08 * flatter;
+      schweif[1].rotation.x = -0.25 * gang + Math.sin(zeit * 2.9 - 0.8) * (0.1 + 0.1 * gang) + Math.sin(zeit * 11.2 - 0.8) * 0.22 * flatter + wk * 0.2;
+      schweif[2].rotation.x = Math.sin(zeit * 3.4 - 1.6) * (0.14 + 0.14 * gang) + Math.sin(zeit * 13.1 - 1.6) * 0.3 * flatter;
+      schweif[3].rotation.x = Math.sin(zeit * 3.9 - 2.4) * (0.16 + 0.14 * gang) + Math.sin(zeit * 14.7 - 2.4) * 0.34 * flatter;
+      schweif[0].rotation.z = Math.sin(zeit * 1.7) * 0.1 + windX * wk * 0.9;
+      schweif[2].rotation.z = Math.sin(zeit * 10.1) * 0.15 * flatter;
+      // Der Umhang weht mit, im Sitzen kaum
+      const stehend = 1 - si;
+      rock.rotation.set(-windZ * wk * 0.07 * stehend + Math.sin(zeit * 8.3) * 0.018 * flatter * stehend, 0, windX * wk * 0.08 * stehend + Math.sin(zeit * 7.1 + 1) * 0.015 * flatter * stehend);
+      haube.rotation.z = Math.sin(zeit * 9.7) * 0.025 * flatter;
 
       // Der Funke schwebt neben der Schulter. Im Schneidersitz ruht er über den Händen im Schoss.
       const ruhe = 1 - 0.75 * kreuz;
@@ -1097,4 +1129,123 @@ export function baueWolkenzaehler(): Zaehler {
     },
   };
   return z;
+}
+
+// ---------- Das rennende Kind ----------
+
+export interface Kind {
+  gruppe: THREE.Group;
+  /** Wo die Hand mit der Drachenschnur ist, in der Welt */
+  hand: THREE.Vector3;
+  /**
+   * tempo: 0 = steht, 0.5 = geht, 1 = rennt. vorwaerts: 1 = mit langen Schritten, 0 = auf der Stelle.
+   * haelt: hält die Drachenschnur mit beiden Händen und schaut hinauf.
+   */
+  takt(dt: number, zeit: number, tempo: number, schritt: number, vorwaerts: number, haelt: boolean): void;
+}
+
+/** Ein Kind in blauer Jacke, mit oranger Mütze und grünen Stiefeln. Es ist halb so gross wie die Wanderfigur. */
+export function baueKind(): Kind {
+  const gruppe = new THREE.Group();
+  const leib = new THREE.Group();
+  const rumpf = new THREE.Group();
+  gruppe.add(leib);
+  leib.add(rumpf);
+  const bunt = wachMaterial({ vertexColors: true, immer: 1 });
+  const HAUT_K = '#f3cfae', JACKE = '#3c76c9', JACKE_HELL = '#6a9fe3', JACKE_DUNKEL = '#2d5c9f', HOSE = '#6b5444', MUETZE = '#ef8a2e';
+
+  // --- Jacke: kurz und weit, mit Reissverschluss, Taschen und der Kapuze, die hinten im Nacken liegt ---
+  const jacke = new THREE.Mesh(
+    verbinde([
+      verlauf(falten(drehkoerper([[0.165, 0], [0.18, 0.035], [0.19, 0.15], [0.182, 0.27], [0.15, 0.35], [0.085, 0.395], [0, 0.405]], 22), 0.06, 0.04, 6).translate(0, -0.07, 0), JACKE_DUNKEL, JACKE_HELL),
+      faerbe(new THREE.TorusGeometry(0.168, 0.022, 6, 22).rotateX(Math.PI / 2).translate(0, -0.065, 0), JACKE_DUNKEL),
+      faerbe(new THREE.BoxGeometry(0.012, 0.36, 0.012).translate(0, 0.1, 0.188).rotateX(-0.05), '#e9e3d2'),
+      faerbe(new THREE.BoxGeometry(0.075, 0.06, 0.02).translate(-0.095, 0.02, 0.17).rotateY(-0.45), JACKE_DUNKEL),
+      faerbe(new THREE.BoxGeometry(0.075, 0.06, 0.02).translate(0.095, 0.02, 0.17).rotateY(0.45), JACKE_DUNKEL),
+      // Die Kapuze liegt als dicker Wulst im Nacken
+      verlauf(new THREE.TorusGeometry(0.1, 0.045, 8, 18, Math.PI * 1.25).rotateZ(-Math.PI * 0.125).rotateX(Math.PI / 2 + 0.35).translate(0, 0.33, -0.035), JACKE_DUNKEL, JACKE),
+      faerbe(new THREE.TorusGeometry(0.085, 0.028, 8, 18).rotateX(Math.PI / 2).translate(0, 0.38, 0.01), JACKE_HELL),
+    ]),
+    bunt,
+  );
+  rumpf.add(jacke);
+
+  // --- Kopf: rund, mit roten Wangen, Strähnen unter der Mütze, die Mütze mit Bommel ---
+  const R = 0.15;
+  const kopfG = new THREE.Group();
+  kopfG.position.y = 0.53;
+  rumpf.add(kopfG);
+  const { kopf, augen } = baueKopf(R, bunt, { haut: HAUT_K, auge: 0.19, weit: 0.4, hoch: 0.0, wange: '#f29586' });
+  const haar: THREE.BufferGeometry[] = [];
+  for (let k = 0; k < 9; k++) {
+    const w = Math.PI + (k / 8 - 0.5) * 3.9, h = -0.05 + 0.12 * Math.sin(k * 1.9);
+    haar.push(aufKopf(kugel(0.045, k % 2 ? '#7a4a2a' : '#8d5a33', 0.7, 1.3, 0.5).rotateZ(Math.sin(k * 2.3) * 0.5), R * 0.97, w, h));
+  }
+  const muetze = verbinde([
+    verlauf(new THREE.SphereGeometry(R * 1.07, 22, 12, 0, Math.PI * 2, 0, 1.45).rotateX(-0.12).translate(0, 0.012, -0.008), '#d9731f', MUETZE),
+    faerbe(new THREE.TorusGeometry(R * 1.02, 0.028, 8, 26).rotateX(Math.PI / 2 - 0.12).translate(0, 0.03, 0.0), '#f6a24c'),
+    faerbe(new THREE.SphereGeometry(0.052, 12, 10).translate(0, R * 1.13, -0.03), '#fff3dd'),
+  ]);
+  kopfG.add(new THREE.Mesh(verbinde([kopf, ...haar, muetze]), bunt), ...augen);
+
+  // --- Arme mit roten Fäustlingen, Beine mit grünen Stiefeln ---
+  const A1 = 0.15, A2 = 0.14, B1 = 0.19, B2 = 0.19;
+  const arme = [0, 1].map(() => new Glied(rumpf, A1, A2, abschnitt(0.05, 0.046, A1, JACKE_HELL, JACKE), abschnitt(0.046, 0.05, A2, JACKE, JACKE_HELL), bunt));
+  const haende = [0, 1].map(() => new THREE.Mesh(kugel(0.045, '#d9473b', 1, 1.05, 0.9), bunt));
+  rumpf.add(...haende);
+  const beine = [0, 1].map(() => new Glied(leib, B1, B2, abschnitt(0.06, 0.054, B1, HOSE, '#5e4a3c'), abschnitt(0.052, 0.05, B2, '#5e4a3c', '#574436'), bunt));
+  const stiefelGeo = verbinde([
+    verlauf(new THREE.SphereGeometry(1, 12, 10).scale(0.058, 0.05, 0.095).translate(0, -0.035, 0.03), '#2f6e3c', '#3f9a55'),
+    verlauf(new THREE.CylinderGeometry(0.058, 0.055, 0.1, 12).translate(0, 0.02, 0), '#3f9a55', '#56b36b'),
+  ]);
+  const stiefel = [0, 1].map(() => new THREE.Mesh(stiefelGeo, bunt));
+  leib.add(...stiefel);
+  schatten(leib);
+
+  const hand = new THREE.Vector3();
+  const wurzel = new THREE.Vector3(), ziel = new THREE.Vector3(), pol = new THREE.Vector3(), halteZiel = new THREE.Vector3();
+  let lauf = 0, vor = 1, halten = 0, lid = 0;
+  return {
+    gruppe,
+    hand,
+    takt(dt, zeit, tempo, schritt, vorwaerts, haelt) {
+      lauf += (tempo - lauf) * Math.min(1, dt * 7);
+      vor += (vorwaerts - vor) * Math.min(1, dt * 5);
+      halten += ((haelt ? 1 : 0) - halten) * Math.min(1, dt * 3);
+      const ph = schritt * 1.6;
+      const P = 0.43;
+      // Beim Rennen federt es und lehnt sich nach vorn. Im Stehen wiegt es sich ein wenig.
+      rumpf.position.y = P + Math.abs(Math.sin(ph)) * 0.045 * lauf - 0.012 * lauf;
+      rumpf.rotation.set(0.2 * lauf * (0.4 + 0.6 * vor) - 0.06 * halten, Math.sin(ph) * 0.12 * lauf, Math.sin(ph) * 0.04 * lauf + Math.sin(zeit * 1.1) * 0.03 * (1 - lauf));
+      const atem = Math.sin(zeit * (2 + lauf * 3)) * (0.01 + 0.012 * lauf);
+      jacke.scale.set(1 + atem, 1, 1 + atem);
+
+      for (let i = 0; i < 2; i++) {
+        const s = i ? 1 : -1, p = ph + i * Math.PI;
+        const heb = Math.max(0, Math.sin(p)) * lauf;
+        wurzel.set(s * 0.075, P - 0.03, 0);
+        ziel.set(s * 0.08, 0.07 + heb * misch(0.16, 0.2, vor), 0.02 - Math.cos(p) * misch(0.04, 0.22, vor) * lauf);
+        pol.set(s * 0.1, 0.1, 1);
+        beine[i].setze(wurzel, ziel, pol);
+        beine[i].ende(stiefel[i].position);
+        stiefel[i].rotation.set(heb * 0.6, s * 0.08, 0);
+
+        // Arme: beim Rennen angewinkelt und kräftig schwingend, sonst hängend. Mit der Schnur beide Hände vorn oben.
+        wurzel.set(s * 0.17, 0.31, 0);
+        ziel.set(s * misch(0.2, 0.16, lauf), misch(0.04, 0.17 + 0.05 * Math.cos(p), lauf), misch(0.02, 0.06 + Math.cos(p) * 0.17, lauf));
+        halteZiel.set(i ? 0.08 : -0.03, i ? 0.47 : 0.38, i ? 0.26 : 0.23);
+        ziel.lerp(halteZiel, halten);
+        pol.set(s * 0.5, -0.3, -1);
+        arme[i].setze(wurzel, ziel, pol);
+        arme[i].ende(haende[i].position, 0.035);
+      }
+      // Der Kopf: im Rennen nach vorn, sonst schaut er sich um. Mit dem Drachen schaut er hinauf.
+      kopfG.rotation.set(misch(-0.12 * lauf, -0.45, halten), Math.sin(zeit * 0.47) * 0.35 * (1 - lauf) * (1 - halten), Math.sin(zeit * 0.31) * 0.06 * (1 - lauf));
+      const blinzeln = (zeit * 0.31 + 0.6) % 1 < 0.03;
+      lid += ((blinzeln ? 1 : 0) - lid) * Math.min(1, dt * 30);
+      for (const a of augen) a.scale.y = misch(1, 0.09, lid);
+      gruppe.updateMatrixWorld();
+      haende[1].getWorldPosition(hand);
+    },
+  };
 }

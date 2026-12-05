@@ -102,6 +102,8 @@ Gebaut (Fassung 7, Dezember 2026). Texte und Werte in `src/stufen/spiegelsee.ts`
 
 **Thema:** Mit Unruhe umgehen. **Rang unterwegs:** Standhafte (der Umhang weht ruhig, auch im Wind). **Figur:** Das rennende Kind.
 
+Gebaut (Fassung 8, Dezember 2026). Texte und Werte in `src/stufen/windebene.ts`, die Landschaft in `src/welten/windebene.ts`, das Windfeld in `src/material.ts`, das Kind in `src/figuren.ts` (`baueKind`). Was beim Bauen festgelegt wurde, steht unter «So gebaut» am Ende dieses Abschnitts.
+
 - **Gelände:** Eine weite, offene Hochebene mit hohem Gras, Steinmauern und einzelnen Felsen. Schlafend peitscht ein grauer Sturm, das Gras liegt flach, die Sicht ist kurz.
 - **Übungen:** «Gefühle benennen» (da ist Unruhe, da ist Ärger), «Sitzen wie ein Fels» (Böen kommen und gehen, man bleibt), «Die Welle abwarten» (einen Drang bemerken, steigen und abklingen lassen, ohne ihm zu folgen).
 - **Besonderheit:** Der Wind kommt in Böen. Mit offenen Augen sieht man jede Böe als Welle durchs Gras auf sich zukommen und vorbeiziehen. Hält man gedrückt, bleibt die Figur sichtbar ruhig, und die Böe teilt sich um sie. Lässt man los, passiert nichts Schlimmes, der Umhang flattert nur.
@@ -110,6 +112,19 @@ Gebaut (Fassung 7, Dezember 2026). Texte und Werte in `src/stufen/spiegelsee.ts`
 - **Lektionen:** «Ein Gefühl ist wie eine Böe. Es kommt, und es zieht vorbei.» · «Unruhe wird kleiner, wenn man stehen bleibt.» · «Du musst einem Drang nicht folgen. Er hat einen Anfang und ein Ende.» · «Benennen hilft: Da ist Unruhe.»
 - **Farbwelt:** Schiefergrau und fahles Ocker, erwacht warmes Gold mit langen Schatten und schnellen Wolkenschatten über der Ebene.
 - **Technik:** Ein gemeinsames Windfeld (Richtung, Böenstärke, Böenfront als wandernde Linie) für Gras, Stoff, Staub und Klang. Das Gras hat schon eine Windbewegung, sie braucht nur diese Werte. Die Figur braucht einen Wert für «Umhang weht».
+
+**So gebaut:**
+
+- **Gelände:** Eine Hochebene, die im Süden vom Felspfad des Spiegelsees heraufkommt (Ankunft bei 0, 41). In der Mitte der Felsbuckel (zweiter Ort der Stille), im Westen alte Steinmauern, dahinter die Kante (dritter Ort der Stille) mit dem Wolkenmeer darunter. Im Osten Hügel mit dem Drachenpfosten, im Norden ein Kamm mit einem Sattel, über den der Pass zum Garten führt. Hohes Gras überall, Wege als ausgetretene Pfade. Die Berge liegen tiefer und weiter weg als am See, nur der Gipfel im Norden ist nah. Nach Westen bleibt die Sicht offen.
+- **Windfeld:** Gemeinsame Werte in `src/material.ts`: `uWindRicht` (Richtung, hier von West nach Ost), `uWindFeld` (Grundwind, Böen, Sturm, aktiv), `uStill` (Stelle, an der sich der Wind teilt), `uSchutz` (Windschatten hinter der Mauer). Die Böen sind Fronten, die alle 52 Meter mit 6,5 Metern pro Sekunde über die Ebene ziehen (`boeBei` in JavaScript, `boeAn` im Shader rechnen dasselbe). Jedes Material mit `biege` neigt sich im Wind um seinen Fuss, je höher, desto mehr, und glänzt in der Böe leicht auf. Gras, Schafgarbe, Wimpel und Figuren lesen dieselben Werte.
+- **Schlafend und erwacht:** Schlafend peitscht der Sturm, das Gras liegt flach, graue Fetzen jagen vorbei. Mit den Gräsern wird der Wind zu Böen und das Gras wiegt sich. Mit der Wolkenlücke reisst die Decke auf, Sonne und schnelle Wolkenschatten ziehen über die Ebene.
+- **Gedrückt halten:** Beim Meditieren mit offenen Augen teilt sich der Wind um die Sitzende, solange man gedrückt hält. Der Kreis atmet mit. Schal und Umhang beruhigen sich, das Gras rundum steht still, die Böen werden leiser. Loslassen schadet nicht, der Stoff weht nur wieder.
+- **Wanderfigur:** Schal und Umhang wehen im Wind (`setzeWind`). Ab dem vierten Abschluss ist der Schal länger und hat eine Quaste (`setzeSchal`, über `wandel()` in `main.ts` zusammen mit der Laterne).
+- **Das Kind:** Blaue Jacke, orange Mütze mit Bommel, rote Fäustlinge, grüne Stiefel. Vor dem ersten Gespräch rennt es eine Runde um die Mitte und kommt angerannt, wenn man nah ist, dort rennt es auf der Stelle. Nach dem zweiten Gespräch steht es still im Wind. Nach dem vierten holt es den Drachen vom Pfosten und wartet damit am Fuss des Passes.
+- **Weckbares:** Der Windschatten legt die losen Steine zu einer Mauer (Stein für Stein, mit Klang), die Wimpel hängen an einer Leine zwischen zwei Stangen, sieben Windräder stehen auf einem Hügel im Osten, die Steinmännchen stapeln sich am Weg nach Norden, der Drachen steigt vom Pfosten auf. Am Pass liegt verwehtes Gras über dem Pfad, bis er geweckt ist.
+- **Abschluss:** Der Wind legt sich auf dem Pfad, das Gras teilt sich nach beiden Seiten, drei Böen rauschen vorbei. Dann geht man mit dem Kind und dem Drachen über den Pass hinauf und schaut von oben über die Ebene zurück. Mit dem Gong wird der Schal länger. Solange der Garten nicht gebaut ist, führt der Knopf zurück auf die Ebene.
+- **Klang:** Jede Böe, die die Figur erreicht, rauscht hörbar an (leiser mit den Gräsern und beim Gedrückthalten). Die Gräser bringen ein helleres Rauschen, die Windräder ein leises Klappern, Mauer und Steinmännchen setzen jeden Stein mit einem dumpfen Schlag.
+- **Wechsel:** Vom See oben am Felspfad hinauf («Hinauf zur Windebene»), von der Ebene am Südrand hinunter («Hinunter zum Spiegelsee»), man kommt dann oben auf dem Felspfad an.
 
 ## Stufe 5: Der Garten der Begegnung
 
@@ -155,4 +170,4 @@ Gebaut (Fassung 7, Dezember 2026). Texte und Werte in `src/stufen/spiegelsee.ts`
 - **Licht:** Bleibt eine einzige Währung über alle Landschaften. Die Kosten steigen leicht (125, 150, 160, 170, 185, 180 Licht).
 - **Regelmässigkeit:** Wer an mehreren Tagen kommt, sieht einen wärmeren Himmel. Pausen kosten nichts. Das ist im Konzept zugesagt und noch nicht gebaut.
 - **Stimme:** Laut Entscheid ab Stufe 3 als Möglichkeit. Bis dahin Text, Gong und Klang.
-- **Reihenfolge beim Bauen:** Der Umbau auf mehrere Landschaften und Stufe 2 sind gebaut (siehe `docs/uebergabe.md`). Jede weitere Stufe wird erst nach Paulos Rückmeldung zur vorherigen gebaut.
+- **Reihenfolge beim Bauen:** Der Umbau auf mehrere Landschaften und Stufe 2 sind gebaut (siehe `docs/uebergabe.md`). Seit dem 5. Dezember 2026 baut Claude Stufe für Stufe weiter, ohne Paulos Rückmeldung abzuwarten. Paulo spielt alles am Schluss.

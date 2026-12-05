@@ -6,7 +6,7 @@ const SCHICHT_TOENE = [293.66, 369.99, 440.0, 493.88, 587.33, 739.99, 880.0, 117
 const HOLZ_TOENE = [392.0, 440.0, 523.25, 587.33, 659.25];
 /** Welche Dinge zusätzlich zu ihrem Ton etwas Eigenes hören lassen */
 const WASSER = new Set(['bach', 'steg', 'wasser']);
-const VOEGEL = new Set(['hain', 'voegel']);
+const VOEGEL = new Set(['hain', 'voegel', 'wolkenluecke']);
 
 export class Klang {
   private ctx: AudioContext | null = null;
@@ -24,6 +24,8 @@ export class Klang {
   private voegel = false;
   private holzTimer = 0;
   private holz = false;
+  private klapperTimer = 0;
+  private klappern = false;
   an = true;
 
   start(an: boolean): void {
@@ -73,7 +75,7 @@ export class Klang {
   /** Beim Wechsel der Landschaft verklingen ihre Schichten. */
   leere(): void {
     this.schichten.clear();
-    this.wasser = this.voegel = this.holz = false;
+    this.wasser = this.voegel = this.holz = this.klappern = false;
     if (!this.ctx) return;
     const ctx = this.ctx, alt = this.lage, quellen = this.quellen;
     alt.gain.setTargetAtTime(0, ctx.currentTime, 0.4);
@@ -173,6 +175,9 @@ export class Klang {
     // Laub rauscht hoch oben in den Kronen
     if (id === 'kronen') this.rauschSchicht('bandpass', 2600, 0.45, 0.022, 0.11, sofort);
     if (id === 'klang') this.holz = true;
+    // Hohes Gras rauscht weich, die Windräder klappern ab und zu
+    if (id === 'graeser') this.rauschSchicht('bandpass', 2100, 0.5, 0.02, 0.13, sofort);
+    if (id === 'windraeder') this.klappern = true;
     // Schilf raschelt fein und hoch
     if (id === 'schilf') this.rauschSchicht('bandpass', 3800, 0.7, 0.012, 0.17, sofort);
     // Der Spiegel klingt wie Glas, sehr leise und hoch
@@ -255,6 +260,55 @@ export class Klang {
     rg.gain.value = 0.05 * laut;
     r.connect(tief).connect(rg).connect(this.lage);
     r.start(t);
+  }
+
+  /** Eine Böe streicht vorbei: Rauschen, das anschwillt, hell wird und wieder abklingt. */
+  boe(laut = 1): void {
+    if (!this.ctx || laut < 0.02) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime, dauer = 3.2;
+    const puffer = ctx.createBuffer(1, Math.floor(ctx.sampleRate * dauer), ctx.sampleRate);
+    const d = puffer.getChannelData(0);
+    let b = 0;
+    for (let k = 0; k < d.length; k++) {
+      b = 0.9 * b + 0.1 * (Math.random() * 2 - 1);
+      d[k] = b * 3;
+    }
+    const r = ctx.createBufferSource();
+    r.buffer = puffer;
+    const f = ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.Q.value = 0.8;
+    f.frequency.setValueAtTime(260, t);
+    f.frequency.exponentialRampToValueAtTime(820 + 300 * Math.random(), t + 0.7);
+    f.frequency.exponentialRampToValueAtTime(300, t + dauer);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.11 * laut, t + 0.55);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dauer);
+    r.connect(f).connect(g).connect(this.umgebung);
+    r.start(t);
+    r.stop(t + dauer);
+  }
+
+  /** Ein Windrad klappert: ein paar schnelle, trockene Schläge, die leiser werden. */
+  private klapper(): void {
+    const ctx = this.ctx!;
+    let t = ctx.currentTime;
+    const n = 5 + Math.floor(Math.random() * 6), f = 1700 + Math.random() * 700;
+    for (let i = 0; i < n; i++) {
+      const o = ctx.createOscillator();
+      o.type = 'triangle';
+      o.frequency.value = f * (1 + (i % 2) * 0.06);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(0.012 * (1 - i / n), t + 0.003);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.04);
+      o.connect(g).connect(this.lage);
+      o.start(t);
+      o.stop(t + 0.05);
+      t += 0.07 + i * 0.012;
+    }
   }
 
   /** Eine Wolke löst sich auf: ein heller, weicher Doppelton. */
@@ -347,6 +401,13 @@ export class Klang {
 
   takt(dt: number): void {
     if (!this.ctx) return;
+    if (this.klappern) {
+      this.klapperTimer -= dt;
+      if (this.klapperTimer <= 0) {
+        this.klapperTimer = 3 + Math.random() * 6;
+        this.klapper();
+      }
+    }
     if (this.holz) {
       this.holzTimer -= dt;
       if (this.holzTimer <= 0) {

@@ -26,6 +26,10 @@ const fs = require('fs');
   await p.evaluate(() => { window.__spiel.wechsle('spiegelsee'); window.__spiel.vor(3); });
   await bilder();
   await p.screenshot({ path: __dirname + '/bau-see.png' });
+  // Und die Windebene mit ihrem Windfeld
+  await p.evaluate(() => { window.__spiel.wechsle('windebene'); window.__spiel.vor(3); });
+  await bilder();
+  await p.screenshot({ path: __dirname + '/bau-wind.png' });
   console.log('Titel', await p.title());
   console.log([...new Set(errs)].slice(0, 10).join('\n') || 'keine Fehler');
   await b.close();

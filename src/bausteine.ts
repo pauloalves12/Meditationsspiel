@@ -155,6 +155,8 @@ export const HIMMEL_FS = /* glsl */ `
 uniform float uZeit;
 uniform vec3 uRosa;
 uniform float uRosaKraft;
+uniform vec2 uWolkenOrt;
+uniform float uLuecke;
 varying vec3 vR;
 ${KOPF}
 void main() {
@@ -166,12 +168,14 @@ void main() {
   c += mix(vec3(0.3, 0.31, 0.34), vec3(9.0, 6.4, 3.4), uGlobal) * scheibe;
   // Wolken: schlafend eine geschlossene Decke, erwacht einzelne helle Bänke
   float hy = max(r.y, 0.0);
-  vec2 p = r.xz / (hy + 0.14) * 0.9 + vec2(uZeit * 0.004, uZeit * 0.0015);
+  vec2 p = r.xz / (hy + 0.14) * 0.9 + vec2(uZeit * 0.004, uZeit * 0.0015) + uWolkenOrt;
   // leicht verbogen, damit die Bänke nicht gleichförmig wirken
   p += 0.45 * vec2(weichRausch(p * 0.6 + 3.1).x, weichRausch(p * 0.6 - 7.7).x);
   float n = 0.5 + 1.05 * wolkig(p * 1.1);
   float decke = mix(smoothstep(0.22, 0.62, n), smoothstep(0.54, 0.8, n), uGlobal);
   decke *= smoothstep(0.015, 0.16, r.y);
+  // Wo eine Landschaft das möchte, reisst die Decke um die Sonne herum auf
+  decke *= 1.0 - uLuecke * smoothstep(0.55, 0.9, s);
   float dick = smoothstep(0.45, 0.85, n);
   vec3 wolke = mix(vec3(0.27, 0.3, 0.36) * mix(1.15, 0.8, dick), vec3(1.0, 0.95, 0.9) * mix(1.15, 0.78, dick), uGlobal);
   wolke += vec3(1.0, 0.55, 0.25) * pow(s, 5.0) * 0.9 * uGlobal;

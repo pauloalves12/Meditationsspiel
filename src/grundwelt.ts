@@ -65,6 +65,8 @@ export abstract class Grundwelt {
   uebergaenge: Uebergang[] = [];
   /** Wie stark der Wind zu hören ist (1 = wie immer) */
   windKraft = 1;
+  /** Klänge, die die Landschaft selbst auslöst (ein Stein setzt sich, eine Böe kommt). Das Spiel spielt und leert sie. */
+  klaenge: { art: string; laut: number; i?: number }[] = [];
 
   protected wachZiel: Record<string, number> = {};
   /** Zielwerte der Flecken: [Radius, Stärke] */
@@ -238,10 +240,12 @@ export abstract class Grundwelt {
 
   /** Farbsaum über dem Horizont, wenn die Landschaft erwacht ist */
   protected himmelRosa = { uRosa: { value: new THREE.Color() }, uRosaKraft: { value: 0 } };
+  /** Wie weit die Wolken über den Himmel gezogen sind, über den gewohnten Zug hinaus, und wie weit die Decke bei der Sonne aufreisst */
+  protected himmelZug = { uWolkenOrt: { value: new THREE.Vector2() }, uLuecke: { value: 0 } };
 
   protected baueHimmel(): void {
     const m = eigenMaterial({
-      uniforms: this.himmelRosa,
+      uniforms: { ...this.himmelRosa, ...this.himmelZug },
       vertexShader: `varying vec3 vR; void main() { vR = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
       fragmentShader: HIMMEL_FS,
       side: THREE.BackSide,

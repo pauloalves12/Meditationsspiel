@@ -2,7 +2,7 @@
 
 Ein Meditationsspiel im Browser. Man wandert durch ein graues, nebliges Tal, setzt sich an Orte der Stille und meditiert dort wirklich. Jede Minute bringt Licht, und mit dem Licht weckt man das Tal: eine Quelle, einen Bach, Laternen, einen alten Baum.
 
-Gebaut sind **Stufe 1: Das Nebeltal** (Atem), **Stufe 2: Der Flüsterwald** (Körper) und **Stufe 3: Der Spiegelsee** (Gedanken), die ersten drei von sieben geplanten Landschaften.
+Gebaut sind **Stufe 1: Das Nebeltal** (Atem), **Stufe 2: Der Flüsterwald** (Körper), **Stufe 3: Der Spiegelsee** (Gedanken) und **Stufe 4: Die Windebene** (Unruhe), die ersten vier von sieben geplanten Landschaften.
 
 ## Was enthalten ist
 
@@ -18,6 +18,8 @@ Gebaut sind **Stufe 1: Das Nebeltal** (Atem), **Stufe 2: Der Flüsterwald** (Kö
 - Die Fährfrau wartet im Wald am Steg und bringt einen zurück ins Nebeltal, die Wegkarte im Wegbuch führt in alle offenen Landschaften.
 - Am Spiegelsee: ein runder See in einer Felsmulde, drei Orte der Stille (Uferstein, unter der Weide auf der Insel, Felsbank), drei Übungen zum Umgang mit Gedanken, neun Dinge zum Wecken (Windstille, klares Wasser, Schilf, Seerosen, Libellen, Trittsteine, Inselweide, Spiegel, Felspfad), Wolken, die man beim Meditieren antippen und ziehen lassen kann, und der Wolkenzähler, der mit jedem Gespräch weniger zählt. Der See spiegelt Himmel und Gipfel. Die Fährfrau fährt einen zur Insel, und ab hier trägt die Figur eine Laterne.
 - Zwischen Wald und See geht man zu Fuss: die Stufen hinauf, über den Sattel wieder hinunter.
+- Auf der Windebene: eine offene Hochebene über einem Wolkenmeer, mit hohem Gras, alten Steinmauern und einer Kante nach Westen, drei Orte der Stille (Im Windschatten, Auf dem Felsbuckel, An der Kante), drei Übungen zum Umgang mit Unruhe (Gefühle benennen, Sitzen wie ein Fels, Die Welle abwarten), neun Dinge zum Wecken (Windschatten, Gräser, Wimpel, Windräder, Schafgarbe, Steinmännchen, Wolkenlücke, Drachen, Pass zum Garten) und das rennende Kind, das mit jedem Gespräch ruhiger wird und am Ende einen Drachen steigen lässt. Böen rollen als Wellen durchs Gras. Wer beim Meditieren gedrückt hält, um den teilt sich der Wind. Schal und Umhang wehen, und nach der Windebene ist der Schal länger.
+- Vom See zur Windebene geht man zu Fuss den Felspfad hinauf und wieder hinunter.
 - Weiches Licht mit Schatten, Dunst und Sonnenschein, bewegtes Gras, Bach und See mit Spiegelung
 - Spielstand im Browser des Geräts, kein Konto, keine Daten auf einem Server
 
@@ -58,9 +60,9 @@ Das Spiel kennt drei Stufen: Einfach, Mittel und Hoch. In der Einstellung «Auto
 | `src/content.ts` | Gemeinsame Formen und Texte |
 | `src/grundwelt.ts` | Was jede Landschaft hat: Licht, Schatten, Himmel, Nebel, Wecken, Orte der Stille, Schwaden |
 | `src/bausteine.ts` | Gemeinsame Bausteine: See, Bach, Boden mit Wegen, Gras, Felsen, Nadelbäume |
-| `src/welten/` | Die Landschaften selbst, im Code erzeugt: `nebeltal.ts`, `fluesterwald.ts`, `spiegelsee.ts` |
-| `src/material.ts` | Gemeinsame Schattierung: Schlafen und Erwachen, Nebel, Himmel, kleine Lichter |
-| `src/figuren.ts` | Wanderfigur (mit Laterne), Fährfrau, Holzsammler, Wolkenzähler und Boot |
+| `src/welten/` | Die Landschaften selbst, im Code erzeugt: `nebeltal.ts`, `fluesterwald.ts`, `spiegelsee.ts`, `windebene.ts` |
+| `src/material.ts` | Gemeinsame Schattierung: Schlafen und Erwachen, Nebel, Himmel, kleine Lichter, Windfeld mit Böen |
+| `src/figuren.ts` | Wanderfigur (mit Laterne und wehendem Schal), Fährfrau, Holzsammler, Wolkenzähler, das rennende Kind und Boot |
 | `src/geo.ts` | Werkzeuge zum Formen, Färben und Zusammenfügen von Körpern |
 | `src/nachbild.ts` | Nachbearbeitung des Bildes |
 | `src/main.ts` | Spielablauf: Wandern, Kamera, Meditation, Wecken, Begegnung, Abschluss |

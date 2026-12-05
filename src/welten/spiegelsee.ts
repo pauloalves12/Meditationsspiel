@@ -542,7 +542,10 @@ export class Spiegelsee extends Grundwelt {
     super(mobil, WECKBAR, ORTE, STIMMUNG);
     this.ankunft = { x: 0.5, z: 28.2, dreh: Math.PI, blick: 0 };
     this.startBlick = { ort: new THREE.Vector3(1.5, 7.5, 40), blick: new THREE.Vector3(0, 2.5, -14), schwenk: 4 };
-    this.uebergaenge = [{ x: 0.6, z: 31.0, ziel: 'fluesterwald', text: 'Hinunter in den Flüsterwald' }];
+    this.uebergaenge = [
+      { x: 0.6, z: 31.0, ziel: 'fluesterwald', text: 'Hinunter in den Flüsterwald' },
+      { x: FELS_OBEN[0], z: FELS_OBEN[1], ziel: 'windebene', text: 'Hinauf zur Windebene' },
+    ];
     this.kameraRand = 0.3;
     this.schwadenRest = 0.12;
     this.baueLicht(MITTE, SONNE);
@@ -630,8 +633,11 @@ export class Spiegelsee extends Grundwelt {
     }
   }
 
-  ankunftVon(_id: string): { x: number; z: number; dreh: number; blick: number } | null {
-    return null;
+  /** Wer von der Windebene herunterkommt, steht oben auf dem Felspfad und schaut auf den See hinab. */
+  ankunftVon(id: string): { x: number; z: number; dreh: number; blick: number } | null {
+    if (id !== 'windebene') return null;
+    const p = aufStrecke(FELS_WEG, 0.84);
+    return { x: p.x, z: p.z, dreh: p.dreh + Math.PI, blick: p.dreh };
   }
 
   meditationsBlick(x: number, z: number): { ziel: [number, number] | null; abstand: number; hoehe: number; blick: number } {

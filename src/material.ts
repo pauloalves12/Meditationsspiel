@@ -18,7 +18,38 @@ export const u = {
   uSonne: { value: new THREE.Vector3(0.42, 0.6, -0.68).normalize() },
   uLichter: { value: Array.from({ length: ANZAHL_LICHTER }, () => new THREE.Vector4(0, -99, 0, 1)) },
   uLichtFarben: { value: Array.from({ length: ANZAHL_LICHTER }, () => new THREE.Color(0, 0, 0)) },
+  // Das Windfeld der Windebene. Andere Landschaften lassen es aus (uWindFeld.w = 0).
+  /** Woher der Wind weht, als Richtung, in die er bläst */
+  uWindRicht: { value: new THREE.Vector2(1, 0) },
+  /** x = Grundkraft, y = Kraft der Böen, z = Sturm (hastiges Flattern), w = 1, wenn das Feld an ist */
+  uWindFeld: { value: new THREE.Vector4(0, 0, 0, 0) },
+  /** Ruhe um die meditierende Figur: Ort (x, z), Halbmesser, Stärke. Die Böen teilen sich dort. */
+  uStill: { value: new THREE.Vector4(0, 0, 1, 0) },
+  /** Windschatten hinter einer Mauer quer zum Wind: x der Mauer, z von, z bis, Stärke */
+  uSchutz: { value: new THREE.Vector4(0, 0, 0, 0) },
+  /** Ein Wolkenmeer, aus dem ferne Berge aufsteigen: x = seine Höhe, y = Stärke (0 = keins), z = wie hoch der Dunst daran hinaufreicht */
+  uSaum: { value: new THREE.Vector3(0, 0, 1) },
 };
+
+/** Wie schnell die Böen über das Land wandern (Meter pro Sekunde) und wie weit sie auseinander liegen */
+export const BOE_TEMPO = 6.5, BOE_ABSTAND = 52;
+
+/**
+ * Stärke der Böe an einem Ort, 0 bis etwa 1. Jede Böe ist eine Front, die mit dem Wind über das Land wandert:
+ * Sie kommt schnell und klingt langsam ab. Dieselbe Rechnung steht in der Schattierung (boeAn).
+ */
+export function boeBei(x: number, z: number, zeit: number): number {
+  const r = u.uWindRicht.value;
+  const entlang = x * r.x + z * r.y, quer = -x * r.y + z * r.x;
+  const f = (entlang - zeit * BOE_TEMPO) / BOE_ABSTAND + 0.1 * Math.sin(quer * 0.045 + 1.3) + 0.05 * Math.sin(quer * 0.11 - 0.7);
+  const k = Math.floor(f), a = 1 - (f - k);
+  const sm = (e0: number, e1: number, v: number) => {
+    const t = Math.min(1, Math.max(0, (v - e0) / (e1 - e0)));
+    return t * t * (3 - 2 * t);
+  };
+  const form = sm(0, 0.07, a) * (1 - sm(0.07, 0.34, a));
+  return form * (0.55 + 0.45 * (0.5 + 0.5 * Math.sin(k * 2.399))) * (0.7 + 0.3 * Math.sin(quer * 0.07 + k * 2.1));
+}
 
 export const RAUSCHEN = /* glsl */ `
 float hash21(vec2 p) {
@@ -108,6 +139,7 @@ vec3 himmelGrund(vec3 r) {
 
 export const NEBEL = /* glsl */ `
 uniform float uNebelDichte;
+uniform vec3 uSaum;
 vec3 nebel(vec3 farbe, vec3 welt, float w, float skala) {
   vec3 v = welt - cameraPosition;
   float weit = length(v);
@@ -116,6 +148,8 @@ vec3 nebel(vec3 farbe, vec3 welt, float w, float skala) {
   float dichte = uNebelDichte * skala * (1.0 - 0.45 * w);
   float tief = mix(0.3, 1.0, exp(-max(welt.y, 0.0) * 0.05));
   float f = 1.0 - exp(-d * d * dichte * dichte * tief);
+  // Über einem Wolkenmeer verschwimmt der Fuss ferner Berge im Dunst, statt hart auf den Wolken zu stehen
+  if (uSaum.y > 0.0) f = max(f, uSaum.y * step(uSaum.x + 0.02, welt.y) * (1.0 - smoothstep(uSaum.x, uSaum.x + uSaum.z, welt.y)) * smoothstep(40.0, 120.0, weit));
   vec3 r = v / max(weit, 0.001);
   float s = pow(max(dot(r, uSonne), 0.0), 5.0);
   vec3 dunst = mix(uNebelFarbe, uNebelSonne, s);
@@ -147,6 +181,8 @@ export interface MatOpt {
   vertexColors?: boolean;
   /** Wie stark sich die Spitze im Wind bewegt (gewichtet mit der Höhe im Objekt) */
   wind?: number;
+  /** Wie stark sich das Ding im Windfeld der Windebene um seinen Fuss biegt (0 = gar nicht) */
+  biege?: number;
   /** 1 = immer in Farbe, auch wenn das Tal ringsum schläft */
   immer?: number;
   leuchten?: number;
@@ -175,6 +211,7 @@ export interface Zusatz {
 
 export interface Eigen {
   uWind: { value: number };
+  uBiege: { value: number };
   uImmer: { value: number };
   uLeuchten: { value: number };
   uNebelSkala: { value: number };
@@ -188,8 +225,32 @@ export const eigen = (m: THREE.Material): Eigen => m.userData.u as Eigen;
 const VERTEX_KOPF = /* glsl */ `
 uniform float uZeit;
 uniform float uWind;
+uniform float uBiege;
 uniform float uWachsen;
+uniform vec2 uWindRicht;
+uniform vec4 uWindFeld;
+uniform vec4 uStill;
+uniform vec4 uSchutz;
+uniform vec4 uFlecken[${ANZAHL_FLECKEN}];
+uniform float uGlobal;
 varying vec3 vWelt;
+varying float vBoe;
+float boeAn(vec2 p) {
+  float entlang = dot(p, uWindRicht), quer = dot(p, vec2(-uWindRicht.y, uWindRicht.x));
+  float f = (entlang - uZeit * ${BOE_TEMPO.toFixed(1)}) / ${BOE_ABSTAND.toFixed(1)} + 0.1 * sin(quer * 0.045 + 1.3) + 0.05 * sin(quer * 0.11 - 0.7);
+  float k = floor(f), a = 1.0 - (f - k);
+  float form = smoothstep(0.0, 0.07, a) * (1.0 - smoothstep(0.07, 0.34, a));
+  return form * (0.55 + 0.45 * (0.5 + 0.5 * sin(k * 2.399))) * (0.7 + 0.3 * sin(quer * 0.07 + k * 2.1));
+}
+float wachDa(vec2 p) {
+  float w = uGlobal * uGlobal * 0.85;
+  float wob = sin(p.x * 0.45) * cos(p.y * 0.38) * 1.6 + sin(p.x * 1.3 + p.y * 0.9) * 0.5;
+  for (int i = 0; i < ${ANZAHL_FLECKEN}; i++) {
+    vec4 s = uFlecken[i];
+    w = max(w, s.w * (1.0 - smoothstep(s.z * 0.5, s.z, distance(p, s.xy) + wob)));
+  }
+  return clamp(w, 0.0, 1.0);
+}
 `;
 
 const VERTEX_PROJEKT = /* glsl */ `
@@ -202,6 +263,33 @@ float schwung = uWind * position.y;
 float boe = 0.6 + 0.4 * sin(uZeit * 0.7 + wPos.x * 0.11 + wPos.z * 0.07);
 wPos.x += (sin(uZeit * 1.6 + wPos.x * 0.55 + wPos.z * 0.4) * 0.7 + 0.35) * schwung * boe;
 wPos.z += cos(uZeit * 1.3 + wPos.x * 0.3 - wPos.z * 0.45) * schwung * boe * 0.6;
+vBoe = 0.0;
+// Im Windfeld biegen sich Halme und Blumen um ihren Fuss: mit dem Wind, in den Böen tiefer, im Sturm hastig
+if (uBiege > 0.0 && uWindFeld.w > 0.0) {
+  vec4 fuss = vec4(0.0, 0.0, 0.0, 1.0);
+  #ifdef USE_INSTANCING
+    fuss = instanceMatrix * fuss;
+  #endif
+  fuss = modelMatrix * fuss;
+  float b = boeAn(fuss.xz);
+  float wa = wachDa(fuss.xz);
+  float hinter = fuss.x - uSchutz.x;
+  float schutz = uSchutz.w * step(0.0, hinter) * (1.0 - smoothstep(2.0, 7.5, hinter)) * (1.0 - smoothstep(0.0, 2.5, max(uSchutz.y - fuss.z, fuss.z - uSchutz.z)));
+  vec2 vonMir = fuss.xz - uStill.xy;
+  float still = uStill.w * (1.0 - smoothstep(uStill.z * 0.55, uStill.z, length(vonMir)));
+  float sturm = uWindFeld.z * (1.0 - wa) * (1.0 - 0.6 * schutz);
+  float kraft = (mix(uWindFeld.x, 0.26, wa) + uWindFeld.y * b) * (1.0 - 0.75 * schutz) * (1.0 - 0.8 * still);
+  float ph = uZeit * mix(1.7, 6.5, sturm) + fuss.x * 0.31 + fuss.z * 0.23;
+  kraft += sin(ph) * mix(0.07, 0.2, sturm) + sin(ph * 2.3 + 1.7) * 0.1 * sturm;
+  vec2 quer = vec2(-uWindRicht.y, uWindRicht.x);
+  float seite = dot(vonMir, quer) < 0.0 ? -1.0 : 1.0;
+  vec2 richt = normalize(uWindRicht + quer * (seite * still * (0.5 + 1.8 * b) + sin(ph * 0.7) * 0.3 * sturm));
+  float hy = wPos.y - fuss.y;
+  float phi = clamp(kraft * uBiege * position.y, -0.4, 1.45);
+  wPos.xz += richt * hy * sin(phi);
+  wPos.y = fuss.y + hy * cos(phi);
+  vBoe = b * (1.0 - 0.8 * still) * (1.0 - schutz) * smoothstep(0.0, 0.35, position.y * uBiege);
+}
 vWelt = wPos.xyz;
 vec4 mvPosition = viewMatrix * wPos;
 gl_Position = projectionMatrix * mvPosition;
@@ -214,6 +302,7 @@ uniform float uNebelSkala;
 uniform float uNebelSchlaf;
 uniform float uDetail;
 varying vec3 vWelt;
+varying float vBoe;
 ${KOPF}
 `;
 
@@ -226,6 +315,8 @@ if (uDetail > 0.0) {
   diffuseColor.rgb *= 1.0 + uDetail * ((grob - 0.5) * 0.6 + (fein - 0.5) * 0.2);
 }
 ${zusatz}
+// Wo eine Böe die Halme niederdrückt, glänzen sie silbrig
+diffuseColor.rgb *= 1.0 + 0.4 * vBoe;
 diffuseColor.rgb = schlafFarbe(diffuseColor.rgb, wach);
 `;
 
@@ -255,6 +346,7 @@ export function wachMaterial(o: MatOpt = {}): THREE.MeshLambertMaterial {
   });
   const e: Eigen = {
     uWind: { value: o.wind ?? 0 },
+    uBiege: { value: o.biege ?? 0 },
     uImmer: { value: o.immer ?? 0 },
     uLeuchten: { value: o.leuchten ?? 0 },
     uNebelSkala: { value: o.nebel ?? 1 },

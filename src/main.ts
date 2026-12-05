@@ -5,8 +5,10 @@ import * as THREE from 'three';
 import { Nebeltal, STEG, BOOT_ORT, EINSTIEG, WASSER_Y } from './welten/nebeltal';
 import { Fluesterwald } from './welten/fluesterwald';
 import { Spiegelsee } from './welten/spiegelsee';
+import { Windebene } from './welten/windebene';
 import type { Uebergang } from './grundwelt';
 import { baueWanderfigur } from './figuren';
+import { u } from './material';
 import { Nachbild } from './nachbild';
 import { glatt, misch, klemme, dreheZu } from './geo';
 import { Klang } from './audio';
@@ -54,12 +56,18 @@ let gebiet: Gebiet = gebietVon(inhalt);
 stand.stufe = inhalt.id;
 speichern(stand);
 
-type Welt = Nebeltal | Fluesterwald | Spiegelsee;
+type Welt = Nebeltal | Fluesterwald | Spiegelsee | Windebene;
 const baueWelt = (s: StufenInhalt): Welt =>
-  s.id === 'fluesterwald' ? new Fluesterwald(mobil) : s.id === 'spiegelsee' ? new Spiegelsee(mobil) : new Nebeltal(mobil);
+  s.id === 'fluesterwald'
+    ? new Fluesterwald(mobil)
+    : s.id === 'spiegelsee'
+      ? new Spiegelsee(mobil)
+      : s.id === 'windebene'
+        ? new Windebene(mobil)
+        : new Nebeltal(mobil);
 /** Landschaften, die mit einem gemeinsamen Aufstieg enden */
-type Steigend = Fluesterwald | Spiegelsee;
-const steigend = (w: Welt): w is Steigend => w instanceof Fluesterwald || w instanceof Spiegelsee;
+type Steigend = Fluesterwald | Spiegelsee | Windebene;
+const steigend = (w: Welt): w is Steigend => w instanceof Fluesterwald || w instanceof Spiegelsee || w instanceof Windebene;
 let welt: Welt = baueWelt(inhalt);
 
 const figur = baueWanderfigur(welt.schein);
@@ -72,13 +80,19 @@ let zustand: Zustand = 'start';
 
 /** Wo man stehen muss, um etwas zu wecken */
 const punkt = (w: Weckbar): [number, number] => w.stehen ?? [w.x, w.z];
-/** «Die Fährfrau» wird zu «der Fährfrau», «Der Holzsammler» zu «dem Holzsammler» */
-const dativ = (name: string): string => name.replace(/^Die /, 'der ').replace(/^Der /, 'dem ').replace(/^Das /, 'dem ');
+/** «Die Fährfrau» wird zu «der Fährfrau», «Der Holzsammler» zu «dem Holzsammler», «Das rennende Kind» zu «dem rennenden Kind» */
+const dativ = (name: string): string =>
+  name.replace(/^(Die|Der|Das) ([a-zäöü]+e) /, '$1 $2n ').replace(/^Die /, 'der ').replace(/^Der /, 'dem ').replace(/^Das /, 'dem ');
 /** Wie viele Landschaften abgeschlossen sind */
 const abgeschlossen = (): number => STUFEN.filter((s) => stand.gebiete[s.id]?.fertig).length;
 const rang = (): string => RAENGE[Math.min(RAENGE.length - 1, inhalt.nummer - 1 + (gebiet.fertig ? 1 : 0))];
 /** Ab dem zweiten Abschluss trägt die Wanderfigur eine Laterne, ab dem dritten brennt sie hell. */
 const laterne = (n: number): void => figur.setzeLaterne(n >= 3 ? 2 : n >= 2 ? 1 : 0);
+/** Was sich an der Wanderfigur mit jedem Abschluss verändert: Laterne, ab dem vierten der lange Schal. */
+const wandel = (n: number): void => {
+  laterne(n);
+  figur.setzeSchal(n >= 4);
+};
 
 // ---------- Grafikstufen ----------
 // 2 = hoch, 1 = mittel, 0 = einfach. «Automatisch» beginnt hoch und nimmt zurück, wenn das Bild ruckelt.
@@ -219,7 +233,7 @@ function wendeAn(sofort: boolean): void {
   welt.setzeGlobal(globalWert(), sofort);
   welt.setzeBegegnung(gebiet.gespraech, gebiet.fertig);
   figur.setzeRang(abgeschlossen() > 0);
-  laterne(abgeschlossen());
+  wandel(abgeschlossen());
   zeigeLicht();
 }
 
@@ -978,7 +992,7 @@ function taktAufstieg(dt: number): void {
     a.gong = true;
     klang.gong(0.9);
     // Mit dem Gong leuchtet die Laterne auf (oder brennt heller)
-    laterne(abgeschlossen() + (gebiet.fertig ? 0 : 1));
+    wandel(abgeschlossen() + (gebiet.fertig ? 0 : 1));
   }
   if (!a.karte && t > oben + 4.2) {
     a.karte = true;
@@ -1365,6 +1379,8 @@ function taktKamera(dt: number, zeit: number): void {
 
 const uhr = new THREE.Clock();
 let zeit = 0, nahTimer = 0;
+/** Auf der Windebene: wie sehr der Wind sich um die Sitzende teilt, solange sie gedrückt hält */
+let stille = 0;
 
 /** Ein Schritt der Spielwelt. Gezeichnet wird getrennt davon. */
 function schritt(dt: number): void {
@@ -1400,6 +1416,19 @@ function schritt(dt: number): void {
   welt.taktFiguren(dt, zeit, spieler.x, spieler.z, !finale && !aufstieg, frauGeht, frauStakt);
   if (imGespraech && partner) spieler.dreh = dreheZu(spieler.dreh, Math.atan2(partner.position.x - spieler.x, partner.position.z - spieler.z), dt * 5);
 
+  // Auf der Windebene weht der Schal. Wer beim Meditieren gedrückt hält, um den teilt sich der Wind.
+  if (welt instanceof Windebene) {
+    const haelt = zustand === 'meditation' && !!med && !med.zu && med.gedrueckt;
+    stille += ((haelt ? 1 : 0) - stille) * Math.min(1, dt * (haelt ? 0.9 : 0.6));
+    welt.setzeStille(spieler.x, spieler.z, 2.2 + 3.2 * (med ? med.atem : 0), stille);
+    // Die Windrichtung in den Raum der Figur drehen (z = vorn)
+    const r = u.uWindRicht.value, c = Math.cos(spieler.dreh), sn = Math.sin(spieler.dreh);
+    figur.setzeWind(welt.windAn(spieler.x, spieler.z) * (1 - 0.7 * stille), r.x * c - r.y * sn, r.x * sn + r.y * c, stille);
+  } else {
+    stille = 0;
+    figur.setzeWind(0, 0, 1, 0);
+  }
+
   // Bei der Körperreise im Flüsterwald wandert ein Lichtband durch Baum und Figur, im Tempo der Anleitung
   let band = -1;
   if (zustand === 'meditation' && med && !med.zu && med.uebung.richtung) {
@@ -1420,6 +1449,12 @@ function schritt(dt: number): void {
 
   taktKamera(dt, zeit);
   welt.takt(dt, zeit, kamera);
+  // Geräusche, die die Landschaft selbst auslöst: gelegte Steine, anrollende Böen
+  for (const k of welt.klaenge) {
+    if (k.art === 'stein') klang.stein(k.laut, k.i ?? 0);
+    else if (k.art === 'boe') klang.boe(k.laut);
+  }
+  welt.klaenge.length = 0;
   klang.wind(welt.windKraft);
   klang.takt(dt);
 }
